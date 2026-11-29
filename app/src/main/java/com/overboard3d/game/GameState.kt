@@ -1,0 +1,211 @@
+package com.overboard3d.game
+
+import com.overboard3d.engine.Vec3
+
+enum class GamePhase {
+    TITLE,
+    PLAYING,
+    LEVEL_CLEAR,
+    VICTORY,
+    GAME_OVER
+}
+
+enum class WeaponType(val labelPt: String, val shortLabel: String) {
+    FLAMETHROWER("LANÇA-CHAMAS", "CHAMAS"),
+    SEA_MINES("MINAS AQUÁTICAS", "MINAS"),
+    LIGHTNING("RELÂMPAGO", "RAIO");
+
+    fun next(): WeaponType {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+}
+
+enum class EnemyType {
+    SLOOP,
+    GALLEON
+}
+
+enum class MonsterType {
+    KRAKEN,
+    SEA_SERPENT
+}
+
+enum class PickupType {
+    REPAIR,
+    FLAME_AMMO,
+    MINE_AMMO,
+    LIGHTNING_AMMO,
+    TREASURE
+}
+
+data class Island(
+    val x: Float,
+    val z: Float,
+    val radius: Float,
+    val heightScale: Float,
+    val meshVariant: Int
+)
+
+data class PlayerShip(
+    var x: Float = 0f,
+    var z: Float = 0f,
+    var yaw: Float = 0f,
+    var speed: Float = 0f,
+    var roll: Float = 0f,
+    var hp: Float = 100f,
+    var maxHp: Float = 100f,
+    var portCooldown: Float = 0f,
+    var starboardCooldown: Float = 0f,
+    var specialCooldown: Float = 0f,
+    var hitFlash: Float = 0f,
+    var selectedWeapon: WeaponType = WeaponType.FLAMETHROWER,
+    var flameAmmo: Int = 80,
+    var mineAmmo: Int = 10,
+    var lightningAmmo: Int = 8,
+    val radius: Float = 1.65f
+) {
+    fun currentWeaponAmmo(): Int = when (selectedWeapon) {
+        WeaponType.FLAMETHROWER -> flameAmmo
+        WeaponType.SEA_MINES -> mineAmmo
+        WeaponType.LIGHTNING -> lightningAmmo
+    }
+}
+
+data class EnemyShip(
+    val id: Int,
+    val type: EnemyType,
+    var x: Float,
+    var z: Float,
+    var yaw: Float,
+    var speed: Float = 0f,
+    var hp: Float,
+    val maxHp: Float,
+    var fireCooldown: Float = 1.5f,
+    var hitFlash: Float = 0f,
+    var aiTimer: Float = 0f,
+    var strafeDir: Float = 1f,
+    val radius: Float = if (type == EnemyType.GALLEON) 2.1f else 1.45f
+)
+
+data class CoastalTower(
+    val id: Int,
+    val x: Float,
+    val z: Float,
+    val baseY: Float,
+    var turretYaw: Float = 0f,
+    var hp: Float = 75f,
+    val maxHp: Float = 75f,
+    var fireCooldown: Float = 2.0f,
+    var hitFlash: Float = 0f,
+    val radius: Float = 1.85f
+)
+
+data class SeaMonster(
+    val id: Int,
+    val type: MonsterType,
+    var x: Float,
+    var z: Float,
+    var yaw: Float,
+    var hp: Float,
+    val maxHp: Float,
+    var attackCooldown: Float = 2.0f,
+    var animPhase: Float = 0f,
+    var hitFlash: Float = 0f,
+    val radius: Float = if (type == MonsterType.KRAKEN) 2.8f else 1.7f,
+    val trailX: FloatArray = FloatArray(6) { x },
+    val trailZ: FloatArray = FloatArray(6) { z }
+)
+
+data class Projectile(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    val damage: Float,
+    val fromPlayer: Boolean,
+    val isFlame: Boolean = false,
+    val isVenom: Boolean = false,
+    var life: Float = 2.4f,
+    val radius: Float = if (isFlame) 0.95f else 0.45f
+)
+
+data class SeaMine(
+    val x: Float,
+    val z: Float,
+    var armTimer: Float = 0.7f,
+    var life: Float = 35f,
+    var blinkPhase: Float = 0f,
+    val triggerRadius: Float = 3.2f,
+    val blastRadius: Float = 7.5f,
+    val damage: Float = 65f
+)
+
+data class LightningArc(
+    val x1: Float,
+    val z1: Float,
+    val x2: Float,
+    val z2: Float,
+    var life: Float = 0.28f
+)
+
+data class Pickup(
+    val x: Float,
+    val z: Float,
+    val type: PickupType,
+    var bobPhase: Float = 0f,
+    var life: Float = 45f
+)
+
+data class Particle(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    var size: Float,
+    val color: Vec3,
+    var life: Float,
+    val maxLife: Float,
+    val gravity: Float = 9.5f
+)
+
+class InputState {
+    @Volatile var joyX: Float = 0f
+    @Volatile var joyY: Float = 0f
+    @Volatile var firePort: Boolean = false
+    @Volatile var fireStarboard: Boolean = false
+    @Volatile var fireSpecial: Boolean = false
+    @Volatile var cycleWeaponRequested: Boolean = false
+}
+
+data class MinimapBlip(
+    val x: Float,
+    val z: Float,
+    val kind: Int // 0 = island, 1 = enemy ship, 2 = tower, 3 = monster, 4 = pickup
+)
+
+data class HudSnapshot(
+    val phase: GamePhase = GamePhase.TITLE,
+    val levelIndex: Int = 1,
+    val totalLevels: Int = 3,
+    val levelName: String = "BAÍA DOS PIRATAS",
+    val hp: Float = 100f,
+    val maxHp: Float = 100f,
+    val score: Int = 0,
+    val enemiesRemaining: Int = 0,
+    val selectedWeapon: WeaponType = WeaponType.FLAMETHROWER,
+    val flameAmmo: Int = 80,
+    val mineAmmo: Int = 10,
+    val lightningAmmo: Int = 8,
+    val playerX: Float = 0f,
+    val playerZ: Float = 0f,
+    val playerYaw: Float = 0f,
+    val arenaHalfSize: Float = 70f,
+    val blips: List<MinimapBlip> = emptyList(),
+    val statusBanner: String = "",
+    val statusBannerTimer: Float = 0f
+)

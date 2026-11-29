@@ -1,0 +1,174 @@
+package com.overboard3d.engine
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import java.util.concurrent.Executors
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * Lightweight procedural retro sound synthesizer using Android AudioTrack.
+ * Generates punchy PS1-era SFX in memory with zero external audio assets.
+ */
+class SoundEngine {
+    private val sampleRate = 22050
+    private val executor = Executors.newFixedThreadPool(4)
+    @Volatile
+    var muted: Boolean = false
+
+    private val cannonPcm: ShortArray by lazy { synthCannon() }
+    private val explosionPcm: ShortArray by lazy { synthExplosion() }
+    private val flamePcm: ShortArray by lazy { synthFlame() }
+    private val lightningPcm: ShortArray by lazy { synthLightning() }
+    private val mineDropPcm: ShortArray by lazy { synthMineDrop() }
+    private val pickupPcm: ShortArray by lazy { synthPickup() }
+    private val splashPcm: ShortArray by lazy { synthSplash() }
+
+    fun playCannon() = playAsync(cannonPcm, 0.55f)
+    fun playExplosion() = playAsync(explosionPcm, 0.72f)
+    fun playFlame() = playAsync(flamePcm, 0.30f)
+    fun playLightning() = playAsync(lightningPcm, 0.55f)
+    fun playMineDrop() = playAsync(mineDropPcm, 0.45f)
+    fun playPickup() = playAsync(pickupPcm, 0.45f)
+    fun playSplash() = playAsync(splashPcm, 0.35f)
+
+    private fun playAsync(pcm: ShortArray, volume: Float) {
+        if (muted) return
+        executor.execute {
+            try {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+
+                track.write(pcm, 0, pcm.size)
+                track.setVolume(volume)
+                track.play()
+                val durationMs = (pcm.size * 1000L) / sampleRate + 30L
+                Thread.sleep(durationMs)
+                track.stop()
+                track.release()
+            } catch (_: Throwable) {
+                // Ignore audio errors on headless/muted devices
+            }
+        }
+    }
+
+    fun release() {
+        executor.shutdownNow()
+    }
+
+    private fun synthCannon(): ShortArray {
+        val len = (sampleRate * 0.24f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(101)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = exp(-t * 14f)
+            val boom = sin(2.0 * PI * (120.0 * exp(-t * 6.0)) * t).toFloat()
+            val noise = (rng.nextFloat() * 2f - 1f) * 0.65f
+            out[i] = ((boom * 0.75f + noise) * env * 22000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthExplosion(): ShortArray {
+        val len = (sampleRate * 0.52f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(202)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = exp(-t * 5.2f)
+            val white = rng.nextFloat() * 2f - 1f
+            lp += (white - lp) * 0.16f
+            val sub = sin(2.0 * PI * 58.0 * t).toFloat() * 0.55f
+            out[i] = ((lp * 1.4f + sub) * env * 26000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthFlame(): ShortArray {
+        val len = (sampleRate * 0.14f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(303)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = sin(PI * t / 0.14).toFloat()
+            lp += ((rng.nextFloat() * 2f - 1f) - lp) * 0.25f
+            out[i] = (lp * env * 18000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthLightning(): ShortArray {
+        val len = (sampleRate * 0.28f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(404)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = exp(-t * 9f)
+            val buzz = if (sin(2.0 * PI * (520.0 + rng.nextDouble() * 480.0) * t) > 0) 0.6f else -0.6f
+            val crackle = (rng.nextFloat() * 2f - 1f) * 0.5f
+            out[i] = ((buzz + crackle) * env * 18000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthMineDrop(): ShortArray {
+        val len = (sampleRate * 0.18f).toInt()
+        val out = ShortArray(len)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = exp(-t * 14f)
+            val freq = 340.0 - t * 900.0
+            val s = sin(2.0 * PI * freq * t).toFloat()
+            out[i] = (s * env * 18000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthPickup(): ShortArray {
+        val len = (sampleRate * 0.22f).toInt()
+        val out = ShortArray(len)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val freq = if (t < 0.08f) 523.25 else if (t < 0.15f) 659.25 else 783.99
+            val env = exp(-t * 8f)
+            val s = sin(2.0 * PI * freq * t).toFloat()
+            out[i] = (s * env * 18000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthSplash(): ShortArray {
+        val len = (sampleRate * 0.22f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(505)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = exp(-t * 10f)
+            lp += ((rng.nextFloat() * 2f - 1f) - lp) * 0.35f
+            out[i] = (lp * env * 15000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+}
