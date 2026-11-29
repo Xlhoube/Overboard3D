@@ -2,15 +2,17 @@ package com.overboard3d.updater
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.widget.ProgressBar
+import android.util.TypedValue
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
@@ -26,8 +28,8 @@ data class ReleaseInfo(
 )
 
 /**
- * Checks GitHub Releases for newer versions of Overboard 3D and downloads/installs
- * the updated APK directly inside the app.
+ * Verifica no GitHub Releases por versões mais recentes do Overboard 3D
+ * e descarrega/instala o APK actualizado directamente na aplicação com interface temática.
  */
 object UpdateManager {
     private const val GITHUB_REPO = "Xlhoube/Overboard3D"
@@ -46,7 +48,7 @@ object UpdateManager {
                     }
                 }
             } catch (_: Throwable) {
-                // Silent fail when offline or rate-limited so gameplay is never interrupted
+                // Falha silenciosa offline para não interromper a experiência de jogo
             }
         }
     }
@@ -92,7 +94,7 @@ object UpdateManager {
     }
 
     /**
-     * Compares semantic versions like "1.0.0" vs "v1.1.0" or "1.0.2".
+     * Compara versões semânticas como "1.0.0" vs "v1.1.0" ou "1.0.2".
      */
     fun isNewerVersion(current: String, latest: String): Boolean {
         val curParts = parseVersion(current)
@@ -115,8 +117,8 @@ object UpdateManager {
     }
 
     /**
-     * Turns GitHub auto-generated release notes into a short bullet list:
-     * drops headings, "Full Changelog" lines, links and "by @user in" credits.
+     * Transforma as notas automáticas do GitHub numa lista limpa de tópicos:
+     * retira cabeçalhos, linhas de changelog, hiperligações e créditos desnecessários.
      */
     fun cleanReleaseNotes(raw: String, maxChars: Int = 400): String {
         val urlRegex = Regex("https?://\\S+")
@@ -155,11 +157,11 @@ object UpdateManager {
             }
         }
 
-        AlertDialog.Builder(activity)
-            .setTitle("Nova versão disponível")
-            .setMessage(message)
-            .setCancelable(true)
-            .setPositiveButton("Atualizar agora") { _, _ ->
+        val dialog = GameDialog.build(
+            activity,
+            title = "⚓ NOVA VERSÃO DISPONÍVEL ⚓",
+            content = GameDialog.messageView(activity, message),
+            positive = GameDialog.Action("ACTUALIZAR") {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     !activity.packageManager.canRequestPackageInstalls()
                 ) {
@@ -167,48 +169,62 @@ object UpdateManager {
                 } else {
                     downloadAndInstall(activity, release)
                 }
-            }
-            .setNegativeButton("Mais tarde", null)
-            .show()
+            },
+            negative = GameDialog.Action("MAIS TARDE")
+        )
+        GameDialog.show(activity, dialog)
     }
+
     private fun promptInstallPermission(activity: Activity) {
-        AlertDialog.Builder(activity)
-            .setTitle("Permissão necessária")
-            .setMessage("Para atualizar diretamente pela app, ativa 'Permitir desta fonte' e volta a abrir o jogo.")
-            .setPositiveButton("Abrir definições") { _, _ ->
+        val msg = "Para actualizar directamente na app, activa a opção 'Permitir desta fonte' e regressa ao jogo."
+        val dialog = GameDialog.build(
+            activity,
+            title = "PERMISSÃO NECESSÁRIA",
+            content = GameDialog.messageView(activity, msg),
+            positive = GameDialog.Action("DEFINIÇÕES") {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${activity.packageName}")
                 )
                 activity.startActivity(intent)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            },
+            negative = GameDialog.Action("CANCELAR")
+        )
+        GameDialog.show(activity, dialog)
     }
 
     private fun downloadAndInstall(activity: Activity, release: ReleaseInfo) {
         val mainHandler = Handler(Looper.getMainLooper())
+        val dp12 = GameDialog.dp(activity, 12f)
+        val dp16 = GameDialog.dp(activity, 16f)
+
+        val statusText = TextView(activity).apply {
+            text = "A descarregar ${release.versionTag}..."
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, 0, 0, dp12)
+        }
+
         val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
         }
-        val statusText = TextView(activity).apply {
-            text = "A transferir ${release.versionTag}..."
-            setPadding(0, 0, 0, 16)
-        }
+
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 32, 48, 24)
+            setPadding(0, dp12, 0, dp16)
             addView(statusText)
             addView(progressBar)
         }
 
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("A atualizar Overboard 3D")
-            .setView(container)
-            .setCancelable(false)
-            .create()
-        dialog.show()
+        val dialog = GameDialog.build(
+            activity,
+            title = "A ACTUALIZAR OVERBOARD 3D",
+            content = container,
+            cancelable = false
+        )
+        GameDialog.show(activity, dialog)
 
         thread(name = "OverboardUpdateDownload", isDaemon = true) {
             try {
@@ -236,7 +252,7 @@ object UpdateManager {
                                     val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
                                     mainHandler.post {
                                         progressBar.progress = pct
-                                        statusText.text = "A transferir ${release.versionTag}... $pct%"
+                                        statusText.text = "A descarregar ${release.versionTag}... $pct%"
                                     }
                                 }
                             }
@@ -253,11 +269,13 @@ object UpdateManager {
             } catch (e: Throwable) {
                 mainHandler.post {
                     dialog.dismiss()
-                    AlertDialog.Builder(activity)
-                        .setTitle("Erro na atualização")
-                        .setMessage("Não foi possível transferir a atualização: ${e.message ?: "erro de rede"}")
-                        .setPositiveButton("OK", null)
-                        .show()
+                    val errDialog = GameDialog.build(
+                        activity,
+                        title = "ERRO NA ACTUALIZAÇÃO",
+                        content = GameDialog.messageView(activity, "Não foi possível descarregar a actualização: ${e.message ?: "falha de rede"}"),
+                        positive = GameDialog.Action("ENTENDIDO")
+                    )
+                    GameDialog.show(activity, errDialog)
                 }
             }
         }
