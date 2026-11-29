@@ -10,3 +10,7 @@
 .cxx
 *.apk
 *.aab
+
+keystore.properties
+*.jks
+.env*
