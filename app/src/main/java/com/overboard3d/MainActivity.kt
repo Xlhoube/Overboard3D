@@ -38,6 +38,11 @@ class MainActivity : AppCompatActivity() {
                 synchronized(gameWorld) {
                     gameWorld.startNewGame()
                 }
+            },
+            onChooseSkill = { index ->
+                synchronized(gameWorld) {
+                    gameWorld.chooseSkill(index)
+                }
             }
         )
 

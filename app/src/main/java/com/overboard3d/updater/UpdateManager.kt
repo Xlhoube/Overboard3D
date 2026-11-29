@@ -114,16 +114,50 @@ object UpdateManager {
         }
     }
 
+    /**
+     * Turns GitHub auto-generated release notes into a short bullet list:
+     * drops headings, "Full Changelog" lines, links and "by @user in" credits.
+     */
+    fun cleanReleaseNotes(raw: String, maxChars: Int = 400): String {
+        val urlRegex = Regex("https?://\\S+")
+        val creditRegex = Regex("\\s+by\\s+@[\\w-]+(\\s+in)?\\s*$")
+        val bulletRegex = Regex("^[*\\-+]\\s+")
+        val bullets = ArrayList<String>()
+        for (line in raw.lines()) {
+            var s = line.trim()
+            if (s.isEmpty() || s.startsWith("#")) continue
+            if (s.contains("Full Changelog", ignoreCase = true)) continue
+            if (s.contains("New Contributors", ignoreCase = true)) continue
+            s = urlRegex.replace(s, "").trim()
+            s = s.replace("**", "").replace("`", "")
+            s = bulletRegex.replace(s, "")
+            s = creditRegex.replace(s, "").trim()
+            if (s.isEmpty()) continue
+            bullets.add("• $s")
+        }
+        val out = StringBuilder()
+        for (b in bullets) {
+            val extra = if (out.isEmpty()) b.length else b.length + 1
+            if (out.length + extra > maxChars) break
+            if (out.isNotEmpty()) out.append('\n')
+            out.append(b)
+        }
+        return out.toString()
+    }
+
     private fun showUpdateDialog(activity: Activity, currentVersion: String, release: ReleaseInfo) {
-        val notesText = if (release.releaseNotes.isNotEmpty()) {
-            "\n\nNovidades:\n${release.releaseNotes.take(400)}"
-        } else {
-            ""
+        val notes = cleanReleaseNotes(release.releaseNotes)
+        val message = buildString {
+            append("Versão instalada: v").append(currentVersion.removePrefix("v")).append('\n')
+            append("Nova versão: ").append(release.versionTag)
+            if (notes.isNotEmpty()) {
+                append("\n\nNovidades:\n").append(notes)
+            }
         }
 
         AlertDialog.Builder(activity)
-            .setTitle("Atualização disponível (${release.versionTag})")
-            .setMessage("Versão atual: v$currentVersion\nNova versão: ${release.versionTag}$notesText")
+            .setTitle("Nova versão disponível")
+            .setMessage(message)
             .setCancelable(true)
             .setPositiveButton("Atualizar agora") { _, _ ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -137,7 +171,6 @@ object UpdateManager {
             .setNegativeButton("Mais tarde", null)
             .show()
     }
-
     private fun promptInstallPermission(activity: Activity) {
         AlertDialog.Builder(activity)
             .setTitle("Permissão necessária")

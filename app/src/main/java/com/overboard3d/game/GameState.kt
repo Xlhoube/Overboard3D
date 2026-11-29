@@ -6,6 +6,7 @@ enum class GamePhase {
     TITLE,
     PLAYING,
     LEVEL_CLEAR,
+    LEVEL_UP,
     VICTORY,
     GAME_OVER
 }
@@ -62,9 +63,25 @@ data class PlayerShip(
     var selectedWeapon: WeaponType = WeaponType.FLAMETHROWER,
     var flameAmmo: Int = 80,
     var mineAmmo: Int = 10,
-    var lightningAmmo: Int = 8,
+    var lightningAmmo: Int = 5,
+    var gold: Int = 0,
+    var xp: Int = 0,
+    var level: Int = 1,
+    val skillRanks: IntArray = IntArray(Skill.entries.size),
     val radius: Float = 1.65f
 ) {
+    fun rank(skill: Skill): Int = skillRanks[skill.ordinal]
+
+    val cannonDamageMult: Float get() = 1f + 0.15f * rank(Skill.CANNONS)
+    val flameDamageMult: Float get() = 1f + 0.15f * rank(Skill.FIRE)
+    val reloadMult: Float get() = Math.pow(0.88, rank(Skill.RELOAD).toDouble()).toFloat()
+    val speedMult: Float get() = 1f + 0.08f * rank(Skill.SAILS)
+    val mineDamageMult: Float get() = 1f + 0.20f * rank(Skill.MINES)
+    val mineRadiusMult: Float get() = 1f + 0.10f * rank(Skill.MINES)
+    val lightningDamageMult: Float get() = 1f + 0.20f * rank(Skill.STORM)
+    val lightningChains: Int get() = Progression.LIGHTNING_BASE_CHAINS + rank(Skill.STORM)
+    val rewardMult: Float get() = 1f + 0.20f * rank(Skill.SCAVENGER)
+
     fun currentWeaponAmmo(): Int = when (selectedWeapon) {
         WeaponType.FLAMETHROWER -> flameAmmo
         WeaponType.SEA_MINES -> mineAmmo
@@ -200,7 +217,12 @@ data class HudSnapshot(
     val selectedWeapon: WeaponType = WeaponType.FLAMETHROWER,
     val flameAmmo: Int = 80,
     val mineAmmo: Int = 10,
-    val lightningAmmo: Int = 8,
+    val lightningAmmo: Int = 5,
+    val gold: Int = 0,
+    val xp: Int = 0,
+    val xpNext: Int = Progression.xpForNext(1),
+    val playerLevel: Int = 1,
+    val skillChoices: List<SkillChoiceInfo> = emptyList(),
     val playerX: Float = 0f,
     val playerZ: Float = 0f,
     val playerYaw: Float = 0f,

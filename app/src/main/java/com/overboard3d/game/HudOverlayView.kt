@@ -24,7 +24,8 @@ import kotlin.math.min
 class HudOverlayView(
     context: Context,
     private val input: InputState,
-    private val onStartOrRestart: () -> Unit
+    private val onStartOrRestart: () -> Unit,
+    private val onChooseSkill: (Int) -> Unit = {}
 ) : View(context) {
 
     @Volatile
@@ -43,6 +44,7 @@ class HudOverlayView(
     private var specialBtnRect = RectF()
     private var cycleBtnRect = RectF()
     private var startBtnRect = RectF()
+    private val skillCardRects = Array(3) { RectF() }
 
     private val activePortPointers = HashSet<Int>()
     private val activeStarPointers = HashSet<Int>()
@@ -128,6 +130,15 @@ class HudOverlayView(
         val sw = w * 0.34f
         val sh = h * 0.14f
         startBtnRect.set(w * 0.5f - sw * 0.5f, h * 0.64f, w * 0.5f + sw * 0.5f, h * 0.64f + sh)
+
+        // Level-up skill cards
+        val cardW = w * 0.26f
+        val gap = w * 0.025f
+        val cardsLeft = (w - (cardW * 3 + gap * 2)) / 2f
+        for (i in 0 until 3) {
+            val l = cardsLeft + i * (cardW + gap)
+            skillCardRects[i].set(l, h * 0.34f, l + cardW, h * 0.82f)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -136,6 +147,23 @@ class HudOverlayView(
         val pid = event.getPointerId(idx)
         val x = event.getX(idx)
         val y = event.getY(idx)
+
+        if (hud.phase == GamePhase.LEVEL_UP) {
+            // Release all controls so nothing stays stuck while the game is paused
+            activePortPointers.clear(); activeStarPointers.clear(); activeSpecialPointers.clear()
+            joyPointerId = -1; joyKnobX = joyCenterX; joyKnobY = joyCenterY
+            input.joyX = 0f; input.joyY = 0f
+            input.firePort = false; input.fireStarboard = false; input.fireSpecial = false
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                for (i in 0 until hud.skillChoices.size.coerceAtMost(3)) {
+                    if (skillCardRects[i].contains(x, y)) {
+                        onChooseSkill(i)
+                        break
+                    }
+                }
+            }
+            return true
+        }
 
         if (hud.phase == GamePhase.TITLE || hud.phase == GamePhase.GAME_OVER || hud.phase == GamePhase.VICTORY) {
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -256,7 +284,7 @@ class HudOverlayView(
         }
 
         // Top-left HUD panel: Hull bar, Level, Score
-        val topH = unit * 0.145f
+        val topH = unit * 0.175f
         val topW = w * 0.34f
         val topRect = RectF(18f, 14f, 18f + topW, 14f + topH)
         canvas.drawRoundRect(topRect, 14f, 14f, panelPaint)
@@ -288,10 +316,18 @@ class HudOverlayView(
             6f, 6f, hpFillPaint
         )
 
-        textPaint.textSize = unit * 0.028f
+        // XP bar
+        val xpTop = barBot + unit * 0.008f
+        val xpBot = xpTop + unit * 0.014f
+        val xpFrac = (hud.xp.toFloat() / hud.xpNext.coerceAtLeast(1)).coerceIn(0f, 1f)
+        canvas.drawRoundRect(RectF(barLeft, xpTop, barRight, xpBot), 4f, 4f, hpBgPaint)
+        hpFillPaint.color = Color.rgb(86, 156, 255)
+        canvas.drawRoundRect(RectF(barLeft, xpTop, barLeft + (barRight - barLeft) * xpFrac, xpBot), 4f, 4f, hpFillPaint)
+
+        textPaint.textSize = unit * 0.026f
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(
-            "OURO: ${hud.score}   ALVOS: ${hud.enemiesRemaining}",
+            "CAP. ${hud.playerLevel}  OURO ${hud.gold}  PTS ${hud.score}  ALVOS ${hud.enemiesRemaining}",
             topRect.left + 16f,
             topRect.bottom - unit * 0.018f,
             textPaint
@@ -355,6 +391,56 @@ class HudOverlayView(
             baseColor = Color.argb(175, 26, 56, 86),
             unit = unit
         )
+
+        if (hud.phase == GamePhase.LEVEL_UP) drawLevelUp(canvas, w, h, unit)
+    }
+
+    private fun drawLevelUp(canvas: Canvas, w: Float, h: Float, unit: Float) {
+        btnFillPaint.color = Color.argb(170, 0, 0, 0)
+        canvas.drawRect(0f, 0f, w, h, btnFillPaint)
+
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = unit * 0.07f
+        canvas.drawText("SUBISTE DE NÍVEL!", w * 0.5f, h * 0.17f, textPaint)
+        subTextPaint.textAlign = Paint.Align.CENTER
+        subTextPaint.textSize = unit * 0.036f
+        canvas.drawText("CAPITÃO NÍVEL ${hud.playerLevel} • ESCOLHE UMA MELHORIA", w * 0.5f, h * 0.25f, subTextPaint)
+
+        for ((i, choice) in hud.skillChoices.withIndex().take(3)) {
+            val r = skillCardRects[i]
+            btnFillPaint.color = Color.argb(225, 22, 46, 74)
+            canvas.drawRoundRect(r, 20f, 20f, btnFillPaint)
+            canvas.drawRoundRect(r, 20f, 20f, borderPaint)
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = unit * 0.034f
+            canvas.drawText(choice.label, r.centerX(), r.top + r.height() * 0.2f, textPaint)
+
+            subTextPaint.textAlign = Paint.Align.CENTER
+            subTextPaint.textSize = unit * 0.026f
+            var ty = r.top + r.height() * 0.42f
+            for (line in wrapText(choice.desc, 20)) {
+                canvas.drawText(line, r.centerX(), ty, subTextPaint)
+                ty += unit * 0.04f
+            }
+
+            textPaint.textSize = unit * 0.03f
+            canvas.drawText("RANGO ${choice.rank} → ${choice.rank + 1} / ${choice.maxRank}", r.centerX(), r.bottom - r.height() * 0.1f, textPaint)
+        }
+    }
+
+    private fun wrapText(text: String, maxChars: Int): List<String> {
+        val lines = ArrayList<String>()
+        var cur = ""
+        for (word in text.split(" ")) {
+            if (cur.isNotEmpty() && cur.length + 1 + word.length > maxChars) {
+                lines.add(cur); cur = word
+            } else {
+                cur = if (cur.isEmpty()) word else "$cur $word"
+            }
+        }
+        if (cur.isNotEmpty()) lines.add(cur)
+        return lines
     }
 
     private fun drawActionButton(
