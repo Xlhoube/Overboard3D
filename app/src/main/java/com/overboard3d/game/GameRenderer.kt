@@ -6,7 +6,10 @@ import android.opengl.Matrix
 import com.overboard3d.engine.Math3D
 import com.overboard3d.engine.Mesh
 import com.overboard3d.engine.MeshFactory
-import com.overboard3d.engine.Ps1Shader
+import com.overboard3d.engine.PostProcess
+import com.overboard3d.engine.ShaderProgram
+import com.overboard3d.engine.ShadowMap
+import com.overboard3d.engine.Shaders
 import com.overboard3d.engine.Vec3
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -16,7 +19,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * OpenGL ES 3.0 renderer recreating Overboard!'s 3D top-down PS1 aesthetic.
+ * OpenGL ES 3.0 renderer recreating Overboard!'s 3D top-down aesthetic with modern lighting, shadows and bloom.
  */
 class GameRenderer(
     private val world: GameWorld,
@@ -24,8 +27,19 @@ class GameRenderer(
     private val onHudUpdated: (HudSnapshot) -> Unit
 ) : GLSurfaceView.Renderer {
 
-    private lateinit var solidShader: Ps1Shader
-    private lateinit var waterShader: Ps1Shader
+    private lateinit var solidShader: ShaderProgram
+    private lateinit var waterShader: ShaderProgram
+    private lateinit var depthShader: ShaderProgram
+    private lateinit var post: PostProcess
+    private val shadowMap = ShadowMap(2048)
+    private var shadowPassActive = false
+    private val lightView = FloatArray(16)
+    private val lightProj = FloatArray(16)
+    private val lightVP = FloatArray(16)
+    private var camWorldX = 0f
+    private var camWorldY = 0f
+    private var camWorldZ = 0f
+    private var uDepthMvp = 0
 
     // Reusable low-poly 3D meshes
     private lateinit var waterMesh: Mesh
@@ -61,7 +75,10 @@ class GameRenderer(
     private var uSolidSunDir = 0
     private var uSolidTint = 0
     private var uSolidFlash = 0
-    private var uSolidSnapRes = 0
+    private var uSolidCamPos = 0
+    private var uSolidLightVP = 0
+    private var uSolidShadowMap = 0
+    private var uSolidShadowTexel = 0
     private var uSolidFogColor = 0
     private var uSolidFogStart = 0
     private var uSolidFogEnd = 0
@@ -71,11 +88,14 @@ class GameRenderer(
     private var uWaterMvp = 0
     private var uWaterModel = 0
     private var uWaterTime = 0
-    private var uWaterSnapRes = 0
+    private var uWaterSunDir = 0
+    private var uWaterCamPos = 0
+    private var uWaterLightVP = 0
+    private var uWaterShadowMap = 0
+    private var uWaterShadowTexel = 0
     private var uWaterFogColor = 0
     private var uWaterFogStart = 0
     private var uWaterFogEnd = 0
-    private var uWaterAlpha = 0
 
     private var lastFrameNanos = 0L
     private var hudAccum = 0f
@@ -83,9 +103,6 @@ class GameRenderer(
     private var camZ = -34f
     private val rng = Random(97)
 
-    // PS1 retro resolution snap grid (authentic jitter without hurting playability)
-    private val snapResX = 360f
-    private val snapResY = 240f
     private val fogR = 0.08f
     private val fogG = 0.25f
     private val fogB = 0.44f
@@ -98,8 +115,11 @@ class GameRenderer(
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
-        solidShader = Ps1Shader(Ps1Shader.SOLID_VERTEX, Ps1Shader.SOLID_FRAGMENT)
-        waterShader = Ps1Shader(Ps1Shader.WATER_VERTEX, Ps1Shader.SOLID_FRAGMENT)
+        solidShader = ShaderProgram(Shaders.SOLID_VERTEX, Shaders.SOLID_FRAGMENT)
+        waterShader = ShaderProgram(Shaders.WATER_VERTEX, Shaders.WATER_FRAGMENT)
+        depthShader = ShaderProgram(Shaders.DEPTH_VERTEX, Shaders.DEPTH_FRAGMENT)
+        post = PostProcess()
+        shadowMap.create()
         cacheUniforms()
         buildAndUploadMeshes()
 
@@ -114,7 +134,11 @@ class GameRenderer(
         uSolidSunDir = solidShader.uniformLocation("uSunDir")
         uSolidTint = solidShader.uniformLocation("uTint")
         uSolidFlash = solidShader.uniformLocation("uFlash")
-        uSolidSnapRes = solidShader.uniformLocation("uSnapRes")
+        uSolidCamPos = solidShader.uniformLocation("uCamPos")
+        uSolidLightVP = solidShader.uniformLocation("uLightVP")
+        uSolidShadowMap = solidShader.uniformLocation("uShadowMap")
+        uSolidShadowTexel = solidShader.uniformLocation("uShadowTexel")
+        uDepthMvp = depthShader.uniformLocation("uMvp")
         uSolidFogColor = solidShader.uniformLocation("uFogColor")
         uSolidFogStart = solidShader.uniformLocation("uFogStart")
         uSolidFogEnd = solidShader.uniformLocation("uFogEnd")
@@ -123,12 +147,15 @@ class GameRenderer(
         uWaterMvp = waterShader.uniformLocation("uMvp")
         uWaterModel = waterShader.uniformLocation("uModel")
         uWaterTime = waterShader.uniformLocation("uTime")
-        uWaterSnapRes = waterShader.uniformLocation("uSnapRes")
+        uWaterSunDir = waterShader.uniformLocation("uSunDir")
+        uWaterCamPos = waterShader.uniformLocation("uCamPos")
+        uWaterLightVP = waterShader.uniformLocation("uLightVP")
+        uWaterShadowMap = waterShader.uniformLocation("uShadowMap")
+        uWaterShadowTexel = waterShader.uniformLocation("uShadowTexel")
         uWaterFogColor = waterShader.uniformLocation("uFogColor")
         uWaterFogStart = waterShader.uniformLocation("uFogStart")
         uWaterFogEnd = waterShader.uniformLocation("uFogEnd")
-        uWaterAlpha = waterShader.uniformLocation("uAlpha")
-    }
+            }
 
     private fun buildAndUploadMeshes() {
         waterMesh = MeshFactory.createWaterGrid(110f, 52).also { it.upload() }
@@ -184,6 +211,7 @@ class GameRenderer(
         GLES30.glViewport(0, 0, width, height)
         val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
         Matrix.perspectiveM(projMatrix, 0, 48f, aspect, 1.0f, 160f)
+        post.resize(width, height)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -203,11 +231,12 @@ class GameRenderer(
     }
 
     private fun renderScene(dt: Float) {
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-
+        var lightCx = 0f
+        var lightCz = 0f
         // Smooth Overboard-style top-down angled camera
         if (world.phase == GamePhase.TITLE) {
             val orbit = world.worldTime * 0.25f
+            camWorldX = sin(orbit) * 32f; camWorldY = 26f; camWorldZ = cos(orbit) * 32f - 10f
             Matrix.setLookAtM(
                 viewMatrix, 0,
                 sin(orbit) * 32f, 26f, cos(orbit) * 32f - 10f,
@@ -222,6 +251,8 @@ class GameRenderer(
 
             val shakeX = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
             val shakeZ = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
+            camWorldX = camX + shakeX; camWorldY = 27.5f; camWorldZ = camZ - 18.5f + shakeZ
+            lightCx = camX; lightCz = camZ + 2.0f
 
             Matrix.setLookAtM(
                 viewMatrix, 0,
@@ -232,18 +263,52 @@ class GameRenderer(
         }
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        // 1. Animated PS1 ocean
+        // Sun shadow map (orthographic, centred on the visible area)
+        val sx = SUN_X; val sy = SUN_Y; val sz = SUN_Z
+        Matrix.setLookAtM(
+            lightView, 0,
+            lightCx + sx * 70f, sy * 70f, lightCz + sz * 70f,
+            lightCx, 0f, lightCz,
+            0f, 1f, 0f
+        )
+        Matrix.orthoM(lightProj, 0, -44f, 44f, -44f, 44f, 1f, 150f)
+        Matrix.multiplyMM(lightVP, 0, lightProj, 0, lightView, 0)
+
+        shadowPassActive = true
+        shadowMap.begin()
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        depthShader.use()
+        drawObjects(true)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        shadowPassActive = false
+
+        // Main pass (4x MSAA offscreen target)
+        post.beginScene()
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        shadowMap.bind(1)
+
         drawWater()
 
-        // 2. Solid low-poly PS1 objects
         solidShader.use()
-        GLES30.glUniform3f(uSolidSunDir, -0.45f, 0.82f, -0.35f)
-        GLES30.glUniform2f(uSolidSnapRes, snapResX, snapResY)
+        GLES30.glUniform3f(uSolidSunDir, SUN_X, SUN_Y, SUN_Z)
+        GLES30.glUniform3f(uSolidCamPos, camWorldX, camWorldY, camWorldZ)
+        GLES30.glUniformMatrix4fv(uSolidLightVP, 1, false, lightVP, 0)
+        GLES30.glUniform1i(uSolidShadowMap, 1)
+        GLES30.glUniform1f(uSolidShadowTexel, 1f / shadowMap.size)
         GLES30.glUniform3f(uSolidFogColor, fogR, fogG, fogB)
         GLES30.glUniform1f(uSolidFogStart, 52f)
         GLES30.glUniform1f(uSolidFogEnd, 118f)
         GLES30.glUniform1f(uSolidAlpha, 1.0f)
+        drawObjects(false)
 
+        // Bloom + tone mapping + composite to screen
+        post.endScene()
+    }
+
+    /** Draws all scene objects. In the shadow pass only opaque casters are drawn. */
+    private fun drawObjects(shadow: Boolean) {
         // Islands
         for (isl in world.islands) {
             Matrix.setIdentityM(modelMatrix, 0)
@@ -347,6 +412,8 @@ class GameRenderer(
             drawSolid(mesh, 0.1f)
         }
 
+        if (shadow) return
+
         // Projectiles
         for (p in world.projectiles) {
             Matrix.setIdentityM(modelMatrix, 0)
@@ -396,21 +463,31 @@ class GameRenderer(
         GLES30.glUniformMatrix4fv(uWaterMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(uWaterModel, 1, false, modelMatrix, 0)
         GLES30.glUniform1f(uWaterTime, world.worldTime)
-        GLES30.glUniform2f(uWaterSnapRes, snapResX, snapResY)
+        GLES30.glUniform3f(uWaterSunDir, SUN_X, SUN_Y, SUN_Z)
+        GLES30.glUniform3f(uWaterCamPos, camWorldX, camWorldY, camWorldZ)
+        GLES30.glUniformMatrix4fv(uWaterLightVP, 1, false, lightVP, 0)
+        GLES30.glUniform1i(uWaterShadowMap, 1)
+        GLES30.glUniform1f(uWaterShadowTexel, 1f / shadowMap.size)
         GLES30.glUniform3f(uWaterFogColor, fogR, fogG, fogB)
         GLES30.glUniform1f(uWaterFogStart, 52f)
         GLES30.glUniform1f(uWaterFogEnd, 118f)
-        GLES30.glUniform1f(uWaterAlpha, 1.0f)
 
         waterMesh.draw()
     }
 
     private fun drawSolid(mesh: Mesh, flash: Float) {
+        if (shadowPassActive) { drawDepth(mesh); return }
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uSolidMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(uSolidModel, 1, false, modelMatrix, 0)
         GLES30.glUniform3f(uSolidTint, 1f, 1f, 1f)
         GLES30.glUniform1f(uSolidFlash, flash)
+        mesh.draw()
+    }
+
+    private fun drawDepth(mesh: Mesh) {
+        Matrix.multiplyMM(mvpMatrix, 0, lightVP, 0, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uDepthMvp, 1, false, mvpMatrix, 0)
         mesh.draw()
     }
 
@@ -421,5 +498,11 @@ class GameRenderer(
         GLES30.glUniform3f(uSolidTint, tint.x, tint.y, tint.z)
         GLES30.glUniform1f(uSolidFlash, flash)
         mesh.draw()
+    }
+
+    companion object {
+        private const val SUN_X = -0.45f
+        private const val SUN_Y = 0.82f
+        private const val SUN_Z = -0.35f
     }
 }
