@@ -37,6 +37,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
     val pickups = ArrayList<Pickup>()
     val particles = ArrayList<Particle>()
 
+    val skillChoices = ArrayList<Skill>()
+    private var pendingLevelUps = 0
+
     private val rng = Random(1997)
     private var wakeTimer = 0f
     private var flameSfxTimer = 0f
@@ -60,12 +63,19 @@ class GameWorld(private val sound: SoundEngine? = null) {
             score = 0
             player.flameAmmo = 85
             player.mineAmmo = 10
-            player.lightningAmmo = 8
+            player.lightningAmmo = 5
+            player.gold = 0
+            player.xp = 0
+            player.level = 1
+            player.skillRanks.fill(0)
+            player.maxHp = 100f
+            pendingLevelUps = 0
+            skillChoices.clear()
         } else {
             // Refill partial supplies between levels
             player.flameAmmo = (player.flameAmmo + 35).coerceAtMost(120)
             player.mineAmmo = (player.mineAmmo + 4).coerceAtMost(18)
-            player.lightningAmmo = (player.lightningAmmo + 3).coerceAtMost(14)
+            player.lightningAmmo = (player.lightningAmmo + 1).coerceAtMost(8)
         }
 
         player.x = spec.playerStartX
@@ -144,8 +154,10 @@ class GameWorld(private val sound: SoundEngine? = null) {
         updatePickups(dt)
         updateParticles(dt)
 
+        if (pendingLevelUps > 0 && phase == GamePhase.PLAYING) openSkillChoice()
+
         // Check victory / level clear
-        if (enemies.isEmpty() && towers.isEmpty() && monsters.isEmpty()) {
+        if (phase == GamePhase.PLAYING && enemies.isEmpty() && towers.isEmpty() && monsters.isEmpty()) {
             phase = GamePhase.LEVEL_CLEAR
             levelTransitionTimer = 2.6f
             score += 500 * levelIndex
@@ -183,7 +195,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             player.yaw = Math3D.wrapAngle(player.yaw + turnStep)
             targetRoll = Math3D.clamp(-diff * 0.25f, -0.24f, 0.24f)
 
-            val targetSpeed = 14.5f * mag
+            val targetSpeed = 14.5f * player.speedMult * mag
             player.speed = Math3D.lerp(player.speed, targetSpeed, dt * 4.5f)
         } else {
             player.speed = Math3D.lerp(player.speed, 0f, dt * 2.8f)
@@ -215,12 +227,12 @@ class GameWorld(private val sound: SoundEngine? = null) {
         // Fire Port (Left) Broadside
         if (input.firePort && player.portCooldown <= 0f) {
             fireBroadside(isStarboard = false)
-            player.portCooldown = 0.52f
+            player.portCooldown = 0.52f * player.reloadMult
         }
         // Fire Starboard (Right) Broadside
         if (input.fireStarboard && player.starboardCooldown <= 0f) {
             fireBroadside(isStarboard = true)
-            player.starboardCooldown = 0.52f
+            player.starboardCooldown = 0.52f * player.reloadMult
         }
         // Fire Special Weapon
         if (input.fireSpecial && player.specialCooldown <= 0f) {
@@ -248,7 +260,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     vx = sideX * speed + fwdX * (player.speed * 0.25f + spread),
                     vy = 4.6f,
                     vz = sideZ * speed + fwdZ * (player.speed * 0.25f + spread),
-                    damage = 24f,
+                    damage = 24f * player.cannonDamageMult,
                     fromPlayer = true
                 )
             )
@@ -289,7 +301,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                         vx = fwdX * spd + rightX * spread,
                         vy = 0.4f,
                         vz = fwdZ * spd + rightZ * spread,
-                        damage = 7.5f,
+                        damage = 7.5f * player.flameDamageMult,
                         fromPlayer = true,
                         isFlame = true,
                         life = 0.62f
@@ -315,7 +327,13 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 player.specialCooldown = 0.75f
                 val mx = player.x - fwdX * 2.3f
                 val mz = player.z - fwdZ * 2.3f
-                mines.add(SeaMine(mx, mz))
+                mines.add(
+                    SeaMine(
+                        mx, mz,
+                        blastRadius = 7.5f * player.mineRadiusMult,
+                        damage = 65f * player.mineDamageMult
+                    )
+                )
                 spawnSplash(mx, mz, 5)
                 sound?.playMineDrop()
             }
@@ -326,7 +344,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     return
                 }
                 player.lightningAmmo -= 1
-                player.specialCooldown = 0.65f
+                player.specialCooldown = Progression.LIGHTNING_COOLDOWN
                 castChainLightning()
             }
         }
@@ -342,21 +360,24 @@ class GameWorld(private val sound: SoundEngine? = null) {
             Projectile(
                 x = bx, y = 1.1f, z = bz,
                 vx = fwdX * 30f, vy = 4.0f, vz = fwdZ * 30f,
-                damage = 20f, fromPlayer = true
+                damage = 20f * player.cannonDamageMult, fromPlayer = true
             )
         )
         sound?.playCannon()
     }
 
     private fun castChainLightning() {
-        val maxRange = 28f
+        val chains = player.lightningChains
+        val dmgMult = player.lightningDamageMult
         var originX = player.x
         var originZ = player.z
         val hitEnemyIds = HashSet<Int>()
         var hits = 0
 
-        for (bounce in 0 until 3) {
-            var bestDist = maxRange
+        for (bounce in 0 until chains) {
+            val falloff = Math.pow(Progression.LIGHTNING_FALLOFF.toDouble(), bounce.toDouble()).toFloat()
+            val dmg = Progression.LIGHTNING_DAMAGE * dmgMult * falloff
+            var bestDist = if (bounce == 0) Progression.LIGHTNING_RANGE else Progression.LIGHTNING_BOUNCE_RANGE
             var targetX = 0f
             var targetZ = 0f
             var applyHit: (() -> Unit)? = null
@@ -366,7 +387,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 val d = Math3D.distanceXZ(originX, originZ, e.x, e.z)
                 if (d < bestDist) {
                     bestDist = d; targetX = e.x; targetZ = e.z
-                    applyHit = { hitEnemyIds.add(e.id); damageEnemy(e, 46f) }
+                    applyHit = { hitEnemyIds.add(e.id); damageEnemy(e, dmg) }
                 }
             }
             for (t in towers) {
@@ -374,7 +395,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 val d = Math3D.distanceXZ(originX, originZ, t.x, t.z)
                 if (d < bestDist) {
                     bestDist = d; targetX = t.x; targetZ = t.z
-                    applyHit = { hitEnemyIds.add(t.id); damageTower(t, 42f) }
+                    applyHit = { hitEnemyIds.add(t.id); damageTower(t, dmg) }
                 }
             }
             for (m in monsters) {
@@ -382,7 +403,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 val d = Math3D.distanceXZ(originX, originZ, m.x, m.z)
                 if (d < bestDist) {
                     bestDist = d; targetX = m.x; targetZ = m.z
-                    applyHit = { hitEnemyIds.add(m.id); damageMonster(m, 50f) }
+                    applyHit = { hitEnemyIds.add(m.id); damageMonster(m, dmg) }
                 }
             }
 
@@ -406,8 +427,8 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
         if (hits == 0) {
             // Crackling discharge ahead of the bow
-            val tx = player.x + Math3D.forwardX(player.yaw) * 14f
-            val tz = player.z + Math3D.forwardZ(player.yaw) * 14f
+            val tx = player.x + Math3D.forwardX(player.yaw) * 9f
+            val tz = player.z + Math3D.forwardZ(player.yaw) * 9f
             lightningArcs.add(LightningArc(player.x, player.z, tx, tz))
         }
         cameraShake = (cameraShake + 0.5f).coerceAtMost(1.0f)
@@ -780,12 +801,13 @@ class GameWorld(private val sound: SoundEngine? = null) {
                         showBanner("+5 MINAS AQUÁTICAS", 1.2f)
                     }
                     PickupType.LIGHTNING_AMMO -> {
-                        player.lightningAmmo = (player.lightningAmmo + 4).coerceAtMost(16)
-                        showBanner("+4 RELÂMPAGOS", 1.2f)
+                        player.lightningAmmo = (player.lightningAmmo + 2).coerceAtMost(10)
+                        showBanner("+2 RELÂMPAGOS", 1.2f)
                     }
                     PickupType.TREASURE -> {
                         score += 250
-                        showBanner("+250 OURO PIRATA!", 1.2f)
+                        awardKill(Progression.GOLD_TREASURE, Progression.XP_TREASURE)
+                        showBanner("+${(Progression.GOLD_TREASURE * player.rewardMult).toInt()} OURO PIRATA!", 1.2f)
                     }
                 }
                 sound?.playPickup()
@@ -816,6 +838,8 @@ class GameWorld(private val sound: SoundEngine? = null) {
         spawnExplosion(e.x, 1.2f, e.z, 5)
         if (e.hp <= 0f) {
             score += if (e.type == EnemyType.GALLEON) 300 else 150
+            if (e.type == EnemyType.GALLEON) awardKill(Progression.GOLD_GALLEON, Progression.XP_GALLEON)
+            else awardKill(Progression.GOLD_SLOOP, Progression.XP_SLOOP)
             spawnExplosion(e.x, 1.2f, e.z, 18)
             spawnSplash(e.x, e.z, 10)
             maybeDropLoot(e.x, e.z)
@@ -830,6 +854,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
         spawnExplosion(t.x, t.baseY + 2.2f, t.z, 5)
         if (t.hp <= 0f) {
             score += 250
+            awardKill(Progression.GOLD_TOWER, Progression.XP_TOWER)
             spawnExplosion(t.x, t.baseY + 2.0f, t.z, 20)
             cameraShake = (cameraShake + 0.6f).coerceAtMost(1.0f)
             sound?.playExplosion()
@@ -842,6 +867,8 @@ class GameWorld(private val sound: SoundEngine? = null) {
         spawnExplosion(m.x, 1.5f, m.z, 6)
         if (m.hp <= 0f) {
             score += if (m.type == MonsterType.KRAKEN) 500 else 350
+            if (m.type == MonsterType.KRAKEN) awardKill(Progression.GOLD_KRAKEN, Progression.XP_KRAKEN)
+            else awardKill(Progression.GOLD_SERPENT, Progression.XP_SERPENT)
             spawnExplosion(m.x, 1.5f, m.z, 22)
             spawnSplash(m.x, m.z, 16)
             pickups.add(Pickup(m.x, m.z, PickupType.REPAIR))
@@ -862,10 +889,60 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
+    /** Grants gold and XP (scaled by the Scavenger skill) and queues level-ups. */
+    fun awardKill(gold: Int, xp: Int) {
+        val mult = player.rewardMult
+        player.gold += (gold * mult).toInt()
+        player.xp += (xp * mult).toInt()
+        while (player.xp >= Progression.xpForNext(player.level)) {
+            player.xp -= Progression.xpForNext(player.level)
+            player.level++
+            pendingLevelUps++
+        }
+    }
+
+    private fun openSkillChoice() {
+        val pool = Skill.entries.filter { player.rank(it) < it.maxRank }.shuffled(rng)
+        skillChoices.clear()
+        skillChoices.addAll(pool.take(3))
+        if (skillChoices.isEmpty()) {
+            pendingLevelUps = 0
+            return
+        }
+        phase = GamePhase.LEVEL_UP
+    }
+
+    fun chooseSkill(index: Int) {
+        if (phase != GamePhase.LEVEL_UP) return
+        val skill = skillChoices.getOrNull(index) ?: return
+        applySkill(skill)
+        pendingLevelUps = (pendingLevelUps - 1).coerceAtLeast(0)
+        skillChoices.clear()
+        showBanner(" NV ", 1.6f)
+        if (pendingLevelUps > 0) openSkillChoice() else phase = GamePhase.PLAYING
+        sound?.playPickup()
+    }
+
+    fun applySkill(skill: Skill) {
+        if (player.rank(skill) >= skill.maxRank) return
+        player.skillRanks[skill.ordinal]++
+        if (skill == Skill.HULL) {
+            player.maxHp += 25f
+            player.hp = (player.hp + player.maxHp * 0.30f).coerceAtMost(player.maxHp)
+        }
+    }
+
     private fun maybeDropLoot(x: Float, z: Float) {
         if (rng.nextFloat() < 0.65f) {
-            val types = PickupType.entries
-            pickups.add(Pickup(x, z, types[rng.nextInt(types.size)]))
+            // Weighted drops: lightning ammo is deliberately rare
+            val bag = listOf(
+                PickupType.REPAIR, PickupType.REPAIR, PickupType.REPAIR,
+                PickupType.FLAME_AMMO, PickupType.FLAME_AMMO, PickupType.FLAME_AMMO,
+                PickupType.MINE_AMMO, PickupType.MINE_AMMO,
+                PickupType.LIGHTNING_AMMO,
+                PickupType.TREASURE, PickupType.TREASURE, PickupType.TREASURE
+            )
+            pickups.add(Pickup(x, z, bag[rng.nextInt(bag.size)]))
         }
     }
 
@@ -957,6 +1034,11 @@ class GameWorld(private val sound: SoundEngine? = null) {
             flameAmmo = player.flameAmmo,
             mineAmmo = player.mineAmmo,
             lightningAmmo = player.lightningAmmo,
+            gold = player.gold,
+            xp = player.xp,
+            xpNext = Progression.xpForNext(player.level),
+            playerLevel = player.level,
+            skillChoices = skillChoices.map { SkillChoiceInfo(it.labelPt, it.descPt, player.rank(it), it.maxRank) },
             playerX = player.x,
             playerZ = player.z,
             playerYaw = player.yaw,
