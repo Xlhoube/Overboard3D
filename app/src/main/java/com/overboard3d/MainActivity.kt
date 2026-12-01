@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.overboard3d.engine.AmbientMusicEngine
 import com.overboard3d.engine.SoundEngine
 import com.overboard3d.game.GameSurfaceView
 import com.overboard3d.game.GameWorld
@@ -17,6 +18,7 @@ import com.overboard3d.updater.UpdateManager
 class MainActivity : AppCompatActivity() {
 
     private lateinit var soundEngine: SoundEngine
+    private lateinit var ambientMusic: AmbientMusicEngine
     private lateinit var gameWorld: GameWorld
     private lateinit var inputState: InputState
     private lateinit var glView: GameSurfaceView
@@ -28,6 +30,7 @@ class MainActivity : AppCompatActivity() {
         hideSystemBars()
 
         soundEngine = SoundEngine()
+        ambientMusic = AmbientMusicEngine()
         gameWorld = GameWorld(soundEngine)
         inputState = InputState()
 
@@ -73,15 +76,18 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         hideSystemBars()
         glView.onResume()
+        ambientMusic.resume()
     }
 
     override fun onPause() {
         super.onPause()
+        ambientMusic.pause()
         glView.onPause()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        ambientMusic.release()
         soundEngine.release()
     }
 }
