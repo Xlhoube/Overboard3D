@@ -17,8 +17,15 @@ import kotlin.random.Random
 class GameWorld(private val sound: SoundEngine? = null) {
     var phase: GamePhase = GamePhase.TITLE
     var levelIndex: Int = 1
-    var levelName: String = "BAÍA DOS PIRATAS"
-    var arenaHalfSize: Float = 62f
+    var levelName: String = "BAÍA DOS TESOUROS"
+    var biome: Biome = Biome.TROPICAL
+    var missionType: MissionType = MissionType.TREASURE_HUNT
+    var missionTarget: Int = 5
+    var treasuresCollected: Int = 0
+    var survivalTimer: Float = 0f
+    private var waveSpawnTimer: Float = 0f
+    private var nextDynamicId: Int = 9000
+    var arenaHalfSize: Float = 110f
     var score: Int = 0
     var worldTime: Float = 0f
     var cameraShake: Float = 0f
@@ -57,6 +64,12 @@ class GameWorld(private val sound: SoundEngine? = null) {
         val spec = LevelGenerator.createLevel(index)
         levelIndex = spec.index
         levelName = spec.name
+        biome = spec.biome
+        missionType = spec.missionType
+        missionTarget = spec.missionTarget
+        treasuresCollected = 0
+        survivalTimer = if (missionType == MissionType.SURVIVE_WAVES) missionTarget.toFloat() else 0f
+        waveSpawnTimer = 11f
         arenaHalfSize = spec.arenaHalfSize
         phase = targetPhase
         if (resetScore) {
@@ -156,17 +169,65 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
         if (pendingLevelUps > 0 && phase == GamePhase.PLAYING) openSkillChoice()
 
+        if (phase == GamePhase.PLAYING && missionType == MissionType.SURVIVE_WAVES) {
+            survivalTimer = (survivalTimer - dt).coerceAtLeast(0f)
+            waveSpawnTimer -= dt
+            if (waveSpawnTimer <= 0f && survivalTimer > 4f && enemies.size < 9) {
+                waveSpawnTimer = 14f
+                spawnReinforcementWave()
+            }
+        }
+
         // Check victory / level clear
-        if (phase == GamePhase.PLAYING && enemies.isEmpty() && towers.isEmpty() && monsters.isEmpty()) {
+        if (phase == GamePhase.PLAYING && isMissionComplete()) {
             phase = GamePhase.LEVEL_CLEAR
             levelTransitionTimer = 2.6f
             score += 500 * levelIndex
             showBanner(
-                if (levelIndex < LevelGenerator.TOTAL_LEVELS) "NÍVEL CONCLUÍDO!" else "VITÓRIA DOS MARES!",
+                if (levelIndex < LevelGenerator.TOTAL_LEVELS) "MISSÃO CONCLUÍDA!" else "VITÓRIA DOS MARES!",
                 2.5f
             )
             sound?.playPickup()
         }
+    }
+
+    fun isMissionComplete(): Boolean {
+        val allCleared = enemies.isEmpty() && towers.isEmpty() && monsters.isEmpty()
+        return when (missionType) {
+            MissionType.TREASURE_HUNT -> treasuresCollected >= missionTarget || allCleared
+            MissionType.DESTROY_FORTS -> towers.isEmpty()
+            MissionType.SURVIVE_WAVES -> survivalTimer <= 0f
+            MissionType.BOSS_HUNT -> enemies.none { it.type == EnemyType.ADMIRAL_BOSS }
+        }
+    }
+
+    fun currentObjectiveText(): String = when (missionType) {
+        MissionType.TREASURE_HUNT -> "TESOUROS: $treasuresCollected / $missionTarget"
+        MissionType.DESTROY_FORTS -> "FORTALEZAS: ${towers.size} RESTANTES"
+        MissionType.SURVIVE_WAVES -> "SOBREVIVER: ${survivalTimer.toInt()}s"
+        MissionType.BOSS_HUNT -> if (enemies.any { it.type == EnemyType.ADMIRAL_BOSS }) {
+            "DERROTAR O ALMIRANTE"
+        } else {
+            "ALMIRANTE DERROTADO!"
+        }
+    }
+
+    private fun spawnReinforcementWave() {
+        val edge = arenaHalfSize - 14f
+        val types = listOf(EnemyType.FIRESHIP, EnemyType.SLOOP, EnemyType.MORTAR_FRIGATE)
+        for (i in 0 until 2) {
+            val angle = rng.nextFloat() * 6.28318f
+            val sx = Math3D.clamp(player.x + cos(angle) * 52f, -edge, edge)
+            val sz = Math3D.clamp(player.z + sin(angle) * 52f, -edge, edge)
+            val type = types[rng.nextInt(types.size)]
+            val hp = when (type) {
+                EnemyType.FIRESHIP -> 35f
+                EnemyType.MORTAR_FRIGATE -> 85f
+                else -> 50f
+            }
+            enemies.add(EnemyShip(nextDynamicId++, type, sx, sz, angle + 3.14f, hp = hp, maxHp = hp))
+        }
+        showBanner("VAGA INIMIGA A CAMINHO!", 1.8f)
     }
 
     private fun updatePlayer(dt: Float, input: InputState) {
@@ -453,9 +514,17 @@ class GameWorld(private val sound: SoundEngine? = null) {
             val distToPlayer = Math3D.distanceXZ(e.x, e.z, player.x, player.z)
             val angleToPlayer = Math3D.angleXZ(e.x, e.z, player.x, player.z)
 
-            // Desired heading: approach if far, circle for broadside if mid-range
-            val preferredDist = if (e.type == EnemyType.GALLEON) 16f else 12f
-            var desiredYaw = if (distToPlayer > preferredDist + 4f) {
+            // Desired heading based on enemy archetype
+            val preferredDist = when (e.type) {
+                EnemyType.FIRESHIP -> 0f
+                EnemyType.MORTAR_FRIGATE -> 30f
+                EnemyType.ADMIRAL_BOSS -> 20f
+                EnemyType.GALLEON -> 16f
+                EnemyType.SLOOP -> 12f
+            }
+            var desiredYaw = if (e.type == EnemyType.FIRESHIP) {
+                angleToPlayer
+            } else if (distToPlayer > preferredDist + 4f) {
                 angleToPlayer
             } else if (distToPlayer < preferredDist - 3f) {
                 Math3D.wrapAngle(angleToPlayer + 2.2f * e.strafeDir)
@@ -471,10 +540,22 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 }
             }
 
-            val turnSpeed = if (e.type == EnemyType.GALLEON) 1.35f else 2.25f
+            val turnSpeed = when (e.type) {
+                EnemyType.FIRESHIP -> 3.0f
+                EnemyType.ADMIRAL_BOSS -> 1.0f
+                EnemyType.GALLEON -> 1.35f
+                EnemyType.MORTAR_FRIGATE -> 1.75f
+                EnemyType.SLOOP -> 2.25f
+            }
             val diff = Math3D.angleDiff(e.yaw, desiredYaw)
             e.yaw = Math3D.wrapAngle(e.yaw + Math3D.clamp(diff, -turnSpeed * dt, turnSpeed * dt))
-            val maxSpd = if (e.type == EnemyType.GALLEON) 6.5f else 9.8f
+            val maxSpd = when (e.type) {
+                EnemyType.FIRESHIP -> 13.0f
+                EnemyType.ADMIRAL_BOSS -> 5.4f
+                EnemyType.GALLEON -> 6.5f
+                EnemyType.MORTAR_FRIGATE -> 7.6f
+                EnemyType.SLOOP -> 9.8f
+            }
             e.speed = Math3D.lerp(e.speed, maxSpd, dt * 2.5f)
 
             e.x += Math3D.forwardX(e.yaw) * e.speed * dt
@@ -484,9 +565,34 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 e.x = nx; e.z = nz
             }
 
-            // Fire cannons if within range
-            if (distToPlayer < 26f && e.fireCooldown <= 0f) {
-                val shots = if (e.type == EnemyType.GALLEON) 3 else 1
+            // Fireship kamikaze ramming blast
+            if (e.type == EnemyType.FIRESHIP) {
+                if (distToPlayer < player.radius + e.radius + 1.1f) {
+                    damagePlayer(24f)
+                    spawnExplosion(e.x, 1.4f, e.z, 22)
+                    e.hp = 0f
+                    toRemove.add(e)
+                    sound?.playExplosion()
+                }
+                continue
+            }
+
+            // Fire cannons / mortars if within range
+            val fireRange = when (e.type) {
+                EnemyType.MORTAR_FRIGATE -> 40f
+                EnemyType.ADMIRAL_BOSS -> 34f
+                else -> 26f
+            }
+            if (distToPlayer < fireRange && e.fireCooldown <= 0f) {
+                val shots = when (e.type) {
+                    EnemyType.ADMIRAL_BOSS -> 5
+                    EnemyType.GALLEON -> 3
+                    EnemyType.MORTAR_FRIGATE -> 2
+                    else -> 1
+                }
+                val projSpeed = if (e.type == EnemyType.MORTAR_FRIGATE) 24f else 20f
+                val projVy = if (e.type == EnemyType.MORTAR_FRIGATE) 8.5f else 4.2f
+                val projLife = if (e.type == EnemyType.MORTAR_FRIGATE) 3.4f else 2.4f
                 val aimX = (player.x - e.x) / distToPlayer.coerceAtLeast(0.1f)
                 val aimZ = (player.z - e.z) / distToPlayer.coerceAtLeast(0.1f)
                 for (s in 0 until shots) {
@@ -494,15 +600,26 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     projectiles.add(
                         Projectile(
                             x = e.x, y = 1.1f, z = e.z,
-                            vx = aimX * 20f - aimZ * spread,
-                            vy = 4.2f,
-                            vz = aimZ * 20f + aimX * spread,
-                            damage = if (e.type == EnemyType.GALLEON) 11f else 8f,
-                            fromPlayer = false
+                            vx = aimX * projSpeed - aimZ * spread,
+                            vy = projVy,
+                            vz = aimZ * projSpeed + aimX * spread,
+                            damage = when (e.type) {
+                                EnemyType.ADMIRAL_BOSS -> 13f
+                                EnemyType.MORTAR_FRIGATE -> 14f
+                                EnemyType.GALLEON -> 11f
+                                else -> 8f
+                            },
+                            fromPlayer = false,
+                            life = projLife
                         )
                     )
                 }
-                e.fireCooldown = if (e.type == EnemyType.GALLEON) 2.2f else 1.85f
+                e.fireCooldown = when (e.type) {
+                    EnemyType.ADMIRAL_BOSS -> 2.0f
+                    EnemyType.MORTAR_FRIGATE -> 2.9f
+                    EnemyType.GALLEON -> 2.2f
+                    else -> 1.85f
+                }
                 sound?.playCannon()
             }
         }
@@ -806,6 +923,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     }
                     PickupType.TREASURE -> {
                         score += 250
+                        treasuresCollected++
                         awardKill(Progression.GOLD_TREASURE, Progression.XP_TREASURE)
                         showBanner("+${(Progression.GOLD_TREASURE * player.rewardMult).toInt()} OURO PIRATA!", 1.2f)
                     }
@@ -837,9 +955,28 @@ class GameWorld(private val sound: SoundEngine? = null) {
         e.hitFlash = 1f
         spawnExplosion(e.x, 1.2f, e.z, 5)
         if (e.hp <= 0f) {
-            score += if (e.type == EnemyType.GALLEON) 300 else 150
-            if (e.type == EnemyType.GALLEON) awardKill(Progression.GOLD_GALLEON, Progression.XP_GALLEON)
-            else awardKill(Progression.GOLD_SLOOP, Progression.XP_SLOOP)
+            when (e.type) {
+                EnemyType.ADMIRAL_BOSS -> {
+                    score += 1200
+                    awardKill(350, 250)
+                }
+                EnemyType.GALLEON -> {
+                    score += 300
+                    awardKill(Progression.GOLD_GALLEON, Progression.XP_GALLEON)
+                }
+                EnemyType.MORTAR_FRIGATE -> {
+                    score += 220
+                    awardKill(65, 50)
+                }
+                EnemyType.FIRESHIP -> {
+                    score += 130
+                    awardKill(35, 25)
+                }
+                EnemyType.SLOOP -> {
+                    score += 150
+                    awardKill(Progression.GOLD_SLOOP, Progression.XP_SLOOP)
+                }
+            }
             spawnExplosion(e.x, 1.2f, e.z, 18)
             spawnSplash(e.x, e.z, 10)
             maybeDropLoot(e.x, e.z)
@@ -1021,11 +1158,18 @@ class GameWorld(private val sound: SoundEngine? = null) {
         for (m in monsters) blips.add(MinimapBlip(m.x, m.z, 3))
         for (p in pickups) blips.add(MinimapBlip(p.x, p.z, 4))
 
+        val boss = enemies.firstOrNull { it.type == EnemyType.ADMIRAL_BOSS }
+
         return HudSnapshot(
             phase = phase,
             levelIndex = levelIndex,
             totalLevels = LevelGenerator.TOTAL_LEVELS,
             levelName = levelName,
+            biomeName = biome.labelPt,
+            objectiveText = currentObjectiveText(),
+            bossName = if (boss != null) "NAVIO-ALMIRANTE" else "",
+            bossHp = boss?.hp ?: 0f,
+            bossMaxHp = boss?.maxHp ?: 0f,
             hp = player.hp,
             maxHp = player.maxHp,
             score = score,

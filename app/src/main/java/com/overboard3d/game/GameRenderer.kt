@@ -46,6 +46,9 @@ class GameRenderer(
     private lateinit var playerShipMesh: Mesh
     private lateinit var sloopMesh: Mesh
     private lateinit var galleonMesh: Mesh
+    private lateinit var fireshipMesh: Mesh
+    private lateinit var frigateMesh: Mesh
+    private lateinit var admiralBossMesh: Mesh
     private lateinit var towerMesh: Mesh
     private lateinit var turretMesh: Mesh
     private lateinit var islandMeshes: List<Mesh>
@@ -73,6 +76,7 @@ class GameRenderer(
     private var uSolidMvp = 0
     private var uSolidModel = 0
     private var uSolidSunDir = 0
+    private var uSolidSunColor = 0
     private var uSolidTint = 0
     private var uSolidFlash = 0
     private var uSolidCamPos = 0
@@ -88,7 +92,11 @@ class GameRenderer(
     private var uWaterMvp = 0
     private var uWaterModel = 0
     private var uWaterTime = 0
+    private var uWaterWaveScale = 0
     private var uWaterSunDir = 0
+    private var uWaterSunColor = 0
+    private var uWaterDeep = 0
+    private var uWaterShallow = 0
     private var uWaterCamPos = 0
     private var uWaterLightVP = 0
     private var uWaterShadowMap = 0
@@ -132,6 +140,7 @@ class GameRenderer(
         uSolidMvp = solidShader.uniformLocation("uMvp")
         uSolidModel = solidShader.uniformLocation("uModel")
         uSolidSunDir = solidShader.uniformLocation("uSunDir")
+        uSolidSunColor = solidShader.uniformLocation("uSunColor")
         uSolidTint = solidShader.uniformLocation("uTint")
         uSolidFlash = solidShader.uniformLocation("uFlash")
         uSolidCamPos = solidShader.uniformLocation("uCamPos")
@@ -147,7 +156,11 @@ class GameRenderer(
         uWaterMvp = waterShader.uniformLocation("uMvp")
         uWaterModel = waterShader.uniformLocation("uModel")
         uWaterTime = waterShader.uniformLocation("uTime")
+        uWaterWaveScale = waterShader.uniformLocation("uWaveScale")
         uWaterSunDir = waterShader.uniformLocation("uSunDir")
+        uWaterSunColor = waterShader.uniformLocation("uSunColor")
+        uWaterDeep = waterShader.uniformLocation("uWaterDeep")
+        uWaterShallow = waterShader.uniformLocation("uWaterShallow")
         uWaterCamPos = waterShader.uniformLocation("uCamPos")
         uWaterLightVP = waterShader.uniformLocation("uLightVP")
         uWaterShadowMap = waterShader.uniformLocation("uShadowMap")
@@ -181,6 +194,30 @@ class GameRenderer(
             sailColor = Vec3(0.18f, 0.18f, 0.22f),
             flagColor = Vec3(0.95f, 0.72f, 0.12f),
             scale = 1.32f
+        ).also { it.upload() }
+
+        fireshipMesh = MeshFactory.createPirateShip(
+            hullColor = Vec3(0.55f, 0.16f, 0.08f),
+            deckColor = Vec3(0.85f, 0.36f, 0.10f),
+            sailColor = Vec3(0.98f, 0.45f, 0.12f),
+            flagColor = Vec3(1.00f, 0.85f, 0.15f),
+            scale = 0.78f
+        ).also { it.upload() }
+
+        frigateMesh = MeshFactory.createPirateShip(
+            hullColor = Vec3(0.16f, 0.24f, 0.34f),
+            deckColor = Vec3(0.36f, 0.42f, 0.48f),
+            sailColor = Vec3(0.75f, 0.85f, 0.94f),
+            flagColor = Vec3(0.20f, 0.72f, 0.95f),
+            scale = 1.12f
+        ).also { it.upload() }
+
+        admiralBossMesh = MeshFactory.createPirateShip(
+            hullColor = Vec3(0.14f, 0.10f, 0.16f),
+            deckColor = Vec3(0.58f, 0.44f, 0.16f),
+            sailColor = Vec3(0.78f, 0.12f, 0.14f),
+            flagColor = Vec3(1.00f, 0.84f, 0.18f),
+            scale = 1.85f
         ).also { it.upload() }
 
         towerMesh = MeshFactory.createCoastalTower().also { it.upload() }
@@ -264,7 +301,8 @@ class GameRenderer(
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         // Sun shadow map (orthographic, centred on the visible area)
-        val sx = SUN_X; val sy = SUN_Y; val sz = SUN_Z
+        val b = world.biome
+        val sx = b.sunDir.x; val sy = b.sunDir.y; val sz = b.sunDir.z
         Matrix.setLookAtM(
             lightView, 0,
             lightCx + sx * 70f, sy * 70f, lightCz + sz * 70f,
@@ -286,18 +324,20 @@ class GameRenderer(
 
         // Main pass (4x MSAA offscreen target)
         post.beginScene()
+        GLES30.glClearColor(b.fogColor.x, b.fogColor.y, b.fogColor.z, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         shadowMap.bind(1)
 
         drawWater()
 
         solidShader.use()
-        GLES30.glUniform3f(uSolidSunDir, SUN_X, SUN_Y, SUN_Z)
+        GLES30.glUniform3f(uSolidSunDir, b.sunDir.x, b.sunDir.y, b.sunDir.z)
+        GLES30.glUniform3f(uSolidSunColor, b.sunColor.x, b.sunColor.y, b.sunColor.z)
         GLES30.glUniform3f(uSolidCamPos, camWorldX, camWorldY, camWorldZ)
         GLES30.glUniformMatrix4fv(uSolidLightVP, 1, false, lightVP, 0)
         GLES30.glUniform1i(uSolidShadowMap, 1)
         GLES30.glUniform1f(uSolidShadowTexel, 1f / shadowMap.size)
-        GLES30.glUniform3f(uSolidFogColor, fogR, fogG, fogB)
+        GLES30.glUniform3f(uSolidFogColor, b.fogColor.x, b.fogColor.y, b.fogColor.z)
         GLES30.glUniform1f(uSolidFogStart, 52f)
         GLES30.glUniform1f(uSolidFogEnd, 118f)
         GLES30.glUniform1f(uSolidAlpha, 1.0f)
@@ -310,11 +350,13 @@ class GameRenderer(
     /** Draws all scene objects. In the shadow pass only opaque casters are drawn. */
     private fun drawObjects(shadow: Boolean) {
         // Islands
+        val islTint = world.biome.islandTint
         for (isl in world.islands) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, isl.x, 0f, isl.z)
             Matrix.scaleM(modelMatrix, 0, isl.radius, isl.heightScale * 2.2f, isl.radius)
-            drawSolid(islandMeshes[isl.meshVariant % islandMeshes.size], 0f)
+            if (shadow) drawDepth(islandMeshes[isl.meshVariant % islandMeshes.size])
+            else drawSolidTinted(islandMeshes[isl.meshVariant % islandMeshes.size], islTint, 0f)
         }
 
         // Coastal Cannon Towers
@@ -345,7 +387,14 @@ class GameRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, e.x, bob, e.z)
             Matrix.rotateM(modelMatrix, 0, e.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
-            drawSolid(if (e.type == EnemyType.GALLEON) galleonMesh else sloopMesh, e.hitFlash)
+            val mesh = when (e.type) {
+                EnemyType.ADMIRAL_BOSS -> admiralBossMesh
+                EnemyType.GALLEON -> galleonMesh
+                EnemyType.MORTAR_FRIGATE -> frigateMesh
+                EnemyType.FIRESHIP -> fireshipMesh
+                EnemyType.SLOOP -> sloopMesh
+            }
+            drawSolid(mesh, e.hitFlash)
         }
 
         // Sea Monsters (Kraken & Sea Serpent)
@@ -460,15 +509,20 @@ class GameRenderer(
         Matrix.translateM(modelMatrix, 0, snapX, 0f, snapZ)
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
+        val b = world.biome
         GLES30.glUniformMatrix4fv(uWaterMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(uWaterModel, 1, false, modelMatrix, 0)
         GLES30.glUniform1f(uWaterTime, world.worldTime)
-        GLES30.glUniform3f(uWaterSunDir, SUN_X, SUN_Y, SUN_Z)
+        GLES30.glUniform1f(uWaterWaveScale, b.waveScale)
+        GLES30.glUniform3f(uWaterSunDir, b.sunDir.x, b.sunDir.y, b.sunDir.z)
+        GLES30.glUniform3f(uWaterSunColor, b.sunColor.x, b.sunColor.y, b.sunColor.z)
+        GLES30.glUniform3f(uWaterDeep, b.waterDeep.x, b.waterDeep.y, b.waterDeep.z)
+        GLES30.glUniform3f(uWaterShallow, b.waterShallow.x, b.waterShallow.y, b.waterShallow.z)
         GLES30.glUniform3f(uWaterCamPos, camWorldX, camWorldY, camWorldZ)
         GLES30.glUniformMatrix4fv(uWaterLightVP, 1, false, lightVP, 0)
         GLES30.glUniform1i(uWaterShadowMap, 1)
         GLES30.glUniform1f(uWaterShadowTexel, 1f / shadowMap.size)
-        GLES30.glUniform3f(uWaterFogColor, fogR, fogG, fogB)
+        GLES30.glUniform3f(uWaterFogColor, b.fogColor.x, b.fogColor.y, b.fogColor.z)
         GLES30.glUniform1f(uWaterFogStart, 52f)
         GLES30.glUniform1f(uWaterFogEnd, 118f)
 

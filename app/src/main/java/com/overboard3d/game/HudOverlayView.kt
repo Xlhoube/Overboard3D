@@ -336,6 +336,41 @@ class HudOverlayView(
         // Top-right Minimap
         drawMinimap(canvas, w, unit)
 
+        // Top-center Mission Objective + Boss HP Bar
+        if (hud.objectiveText.isNotEmpty()) {
+            subTextPaint.textSize = unit * 0.024f
+            subTextPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = unit * 0.030f
+            textPaint.textAlign = Paint.Align.CENTER
+            val objW = maxOf(
+                textPaint.measureText(hud.objectiveText),
+                subTextPaint.measureText(hud.biomeName)
+            ) + 42f
+            val objH = unit * 0.088f
+            val ox = w * 0.5f
+            val oy = 14f
+            val objRect = RectF(ox - objW * 0.5f, oy, ox + objW * 0.5f, oy + objH)
+            canvas.drawRoundRect(objRect, 12f, 12f, panelPaint)
+            canvas.drawRoundRect(objRect, 12f, 12f, borderPaint)
+            canvas.drawText(hud.biomeName, ox, oy + unit * 0.032f, subTextPaint)
+            canvas.drawText(hud.objectiveText, ox, oy + unit * 0.068f, textPaint)
+
+            // Boss Health Bar if active
+            if (hud.bossMaxHp > 0f && hud.bossHp > 0f) {
+                val bw = w * 0.36f
+                val bh = unit * 0.032f
+                val bx = ox - bw * 0.5f
+                val by = objRect.bottom + 8f
+                canvas.drawRoundRect(RectF(bx, by, bx + bw, by + bh), 6f, 6f, hpBgPaint)
+                hpFillPaint.color = Color.rgb(220, 48, 48)
+                val frac = (hud.bossHp / hud.bossMaxHp).coerceIn(0f, 1f)
+                canvas.drawRoundRect(RectF(bx, by, bx + bw * frac, by + bh), 6f, 6f, hpFillPaint)
+                canvas.drawRoundRect(RectF(bx, by, bx + bw, by + bh), 6f, 6f, borderPaint)
+                textPaint.textSize = unit * 0.022f
+                canvas.drawText(hud.bossName, ox, by + bh * 0.78f, textPaint)
+            }
+        }
+
         // Center status banner (level name, pickups, weapon switch)
         if (hud.statusBannerTimer > 0f && hud.statusBanner.isNotEmpty()) {
             textPaint.textSize = unit * 0.042f

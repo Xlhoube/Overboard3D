@@ -58,6 +58,7 @@ object Shaders {
         in float vFogDist;
 
         uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
         uniform vec3 uCamPos;
         uniform vec3 uFogColor;
         uniform float uFogStart;
@@ -82,7 +83,7 @@ object Shaders {
             float sh = shadowFactor(vWorldPos, N);
 
             vec3 hemi = mix(vec3(0.20, 0.27, 0.36), vec3(0.50, 0.58, 0.68), N.y * 0.5 + 0.5);
-            vec3 sunCol = vec3(1.0, 0.90, 0.74) * 1.15;
+            vec3 sunCol = uSunColor * 1.15;
 
             vec3 H = normalize(L + V);
             float spec = pow(max(dot(N, H), 0.0), 40.0) * step(0.0, ndl) * 0.28;
@@ -106,6 +107,7 @@ object Shaders {
         uniform mat4 uMvp;
         uniform mat4 uModel;
         uniform float uTime;
+        uniform float uWaveScale;
 
         out vec3 vWorldPos;
         out float vFogDist;
@@ -116,7 +118,7 @@ object Shaders {
             float w1 = sin(worldPos.x * 0.42 + uTime * 2.1) * 0.22;
             float w2 = cos(worldPos.z * 0.36 - uTime * 1.7) * 0.20;
             float w3 = sin((worldPos.x + worldPos.z) * 0.28 + uTime * 1.3) * 0.14;
-            float wave = w1 + w2 + w3;
+            float wave = (w1 + w2 + w3) * uWaveScale;
 
             vec3 displaced = vec3(aPos.x, aPos.y + wave, aPos.z);
             gl_Position = uMvp * vec4(displaced, 1.0);
@@ -137,6 +139,9 @@ object Shaders {
 
         uniform float uTime;
         uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uWaterDeep;
+        uniform vec3 uWaterShallow;
         uniform vec3 uCamPos;
         uniform vec3 uFogColor;
         uniform float uFogStart;
@@ -170,12 +175,12 @@ object Shaders {
             float fres = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
             fres = clamp(fres * 1.6, 0.0, 0.85);
 
-            vec3 deep = vec3(0.03, 0.17, 0.33);
-            vec3 shallow = vec3(0.08, 0.42, 0.58);
+            vec3 deep = uWaterDeep;
+            vec3 shallow = uWaterShallow;
             vec3 body = mix(deep, shallow, clamp(vWave * 1.2 + 0.5, 0.0, 1.0));
 
-            vec3 skyHi = vec3(0.45, 0.68, 0.95);
-            vec3 skyLo = vec3(0.78, 0.88, 0.97);
+            vec3 skyHi = mix(uFogColor, vec3(0.45, 0.68, 0.95), 0.45);
+            vec3 skyLo = mix(uFogColor, vec3(0.78, 0.88, 0.97), 0.35);
             vec3 sky = mix(skyLo, skyHi, clamp(R.y, 0.0, 1.0));
 
             vec3 col = mix(body, sky, fres);
@@ -185,7 +190,7 @@ object Shaders {
 
             // Sun glint
             float glint = pow(max(dot(R, L), 0.0), 220.0) * 2.4 * sh;
-            col += vec3(1.0, 0.93, 0.78) * glint;
+            col += uSunColor * glint;
 
             // Foam on crests
             float crest = smoothstep(0.26, 0.50, vWave);

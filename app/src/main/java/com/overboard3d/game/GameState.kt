@@ -24,7 +24,10 @@ enum class WeaponType(val labelPt: String, val shortLabel: String) {
 
 enum class EnemyType {
     SLOOP,
-    GALLEON
+    GALLEON,
+    FIRESHIP,
+    MORTAR_FRIGATE,
+    ADMIRAL_BOSS
 }
 
 enum class MonsterType {
@@ -102,7 +105,13 @@ data class EnemyShip(
     var hitFlash: Float = 0f,
     var aiTimer: Float = 0f,
     var strafeDir: Float = 1f,
-    val radius: Float = if (type == EnemyType.GALLEON) 2.1f else 1.45f
+    val radius: Float = when (type) {
+        EnemyType.ADMIRAL_BOSS -> 3.0f
+        EnemyType.GALLEON -> 2.1f
+        EnemyType.MORTAR_FRIGATE -> 1.85f
+        EnemyType.FIRESHIP -> 1.3f
+        EnemyType.SLOOP -> 1.45f
+    }
 )
 
 data class CoastalTower(
@@ -208,8 +217,13 @@ data class MinimapBlip(
 data class HudSnapshot(
     val phase: GamePhase = GamePhase.TITLE,
     val levelIndex: Int = 1,
-    val totalLevels: Int = 3,
+    val totalLevels: Int = 4,
     val levelName: String = "BAÍA DOS PIRATAS",
+    val biomeName: String = Biome.TROPICAL.labelPt,
+    val objectiveText: String = "",
+    val bossName: String = "",
+    val bossHp: Float = 0f,
+    val bossMaxHp: Float = 0f,
     val hp: Float = 100f,
     val maxHp: Float = 100f,
     val score: Int = 0,
