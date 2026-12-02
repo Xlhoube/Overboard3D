@@ -8,7 +8,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.overboard3d.engine.AmbientMusicEngine
+import com.overboard3d.engine.AudioController
 import com.overboard3d.engine.SoundEngine
+import com.overboard3d.game.GameSettingsDialogs
 import com.overboard3d.game.GameSurfaceView
 import com.overboard3d.game.GameWorld
 import com.overboard3d.game.HudOverlayView
@@ -19,6 +21,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var soundEngine: SoundEngine
     private lateinit var ambientMusic: AmbientMusicEngine
+    private lateinit var audioController: AudioController
     private lateinit var gameWorld: GameWorld
     private lateinit var inputState: InputState
     private lateinit var glView: GameSurfaceView
@@ -31,23 +34,49 @@ class MainActivity : AppCompatActivity() {
 
         soundEngine = SoundEngine()
         ambientMusic = AmbientMusicEngine()
+        audioController = AudioController(this, soundEngine, ambientMusic)
         gameWorld = GameWorld(soundEngine)
         inputState = InputState()
+
+        val versionTag = try {
+            val vName = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
+            "v$vName"
+        } catch (_: Throwable) {
+            "v1.3.0"
+        }
 
         hudView = HudOverlayView(
             context = this,
             input = inputState,
-            onStartOrRestart = {
+            versionLabel = versionTag,
+            onStartLevel = { levelIndex ->
                 synchronized(gameWorld) {
-                    gameWorld.startNewGame()
+                    gameWorld.startAtLevel(levelIndex)
+                }
+            },
+            onPreviewLevel = { levelIndex ->
+                synchronized(gameWorld) {
+                    gameWorld.previewLevel(levelIndex)
+                }
+            },
+            onReturnToTitle = {
+                synchronized(gameWorld) {
+                    gameWorld.previewLevel(gameWorld.levelIndex)
                 }
             },
             onChooseSkill = { index ->
                 synchronized(gameWorld) {
                     gameWorld.chooseSkill(index)
                 }
-            }
+            },
+            onOpenAudioSettings = { openAudioDialog() },
+            onToggleQuickMute = {
+                val updated = audioController.toggleMute()
+                hudView.updateAudioState(updated)
+            },
+            onOpenControlsGuide = { openControlsDialog() }
         )
+        hudView.updateAudioState(audioController.state)
 
         glView = GameSurfaceView(
             context = this,
@@ -62,6 +91,36 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
 
         UpdateManager.checkForUpdates(this)
+    }
+
+    private fun openAudioDialog() {
+        runOnUiThread {
+            hudView.clearActiveControls()
+            gameWorld.pausedByUi = true
+            GameSettingsDialogs.showAudioDialog(
+                activity = this,
+                audioController = audioController,
+                onStateChanged = { state -> hudView.updateAudioState(state) },
+                onDismiss = {
+                    gameWorld.pausedByUi = false
+                    hideSystemBars()
+                }
+            )
+        }
+    }
+
+    private fun openControlsDialog() {
+        runOnUiThread {
+            hudView.clearActiveControls()
+            gameWorld.pausedByUi = true
+            GameSettingsDialogs.showControlsDialog(
+                activity = this,
+                onDismiss = {
+                    gameWorld.pausedByUi = false
+                    hideSystemBars()
+                }
+            )
+        }
     }
 
     private fun hideSystemBars() {

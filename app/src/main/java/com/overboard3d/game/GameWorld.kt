@@ -29,12 +29,22 @@ class GameWorld(private val sound: SoundEngine? = null) {
     var score: Int = 0
     var worldTime: Float = 0f
     var cameraShake: Float = 0f
+    var stormFlash: Float = 0f
     var levelTransitionTimer: Float = 0f
     var statusBanner: String = ""
     var statusBannerTimer: Float = 0f
+    @Volatile
+    var pausedByUi: Boolean = false
 
     val player = PlayerShip()
     val islands = ArrayList<Island>()
+    val walls = ArrayList<SeaWall>()
+    val arches = ArrayList<SeaArch>()
+    val landmarks = ArrayList<Landmark>()
+    val powderKegs = ArrayList<PowderKeg>()
+    val barricades = ArrayList<Barricade>()
+    val whirlpools = ArrayList<Whirlpool>()
+    val sinkingWrecks = ArrayList<SinkingWreck>()
     val towers = ArrayList<CoastalTower>()
     val enemies = ArrayList<EnemyShip>()
     val monsters = ArrayList<SeaMonster>()
@@ -50,14 +60,27 @@ class GameWorld(private val sound: SoundEngine? = null) {
     private val rng = Random(1997)
     private var wakeTimer = 0f
     private var flameSfxTimer = 0f
+    private var weatherTimer = 0f
+    private var nextStormFlashTimer = 6f
+    private var whirlpoolDmgTimer = 0f
 
     init {
         loadLevel(1, resetScore = true, targetPhase = GamePhase.TITLE)
     }
 
     fun startNewGame() {
-        loadLevel(1, resetScore = true, targetPhase = GamePhase.PLAYING)
-        showBanner("NÍVEL 1: $levelName", 2.5f)
+        startAtLevel(1)
+    }
+
+    fun startAtLevel(index: Int) {
+        val target = index.coerceIn(1, LevelGenerator.TOTAL_LEVELS)
+        loadLevel(target, resetScore = true, targetPhase = GamePhase.PLAYING)
+        showBanner("NÍVEL $levelIndex: $levelName", 2.5f)
+    }
+
+    fun previewLevel(index: Int) {
+        val target = index.coerceIn(1, LevelGenerator.TOTAL_LEVELS)
+        loadLevel(target, resetScore = true, targetPhase = GamePhase.TITLE)
     }
 
     fun loadLevel(index: Int, resetScore: Boolean = false, targetPhase: GamePhase = GamePhase.PLAYING) {
@@ -103,6 +126,13 @@ class GameWorld(private val sound: SoundEngine? = null) {
         player.hitFlash = 0f
 
         islands.clear(); islands.addAll(spec.islands)
+        walls.clear(); walls.addAll(spec.walls)
+        arches.clear(); arches.addAll(spec.arches)
+        landmarks.clear(); landmarks.addAll(spec.landmarks)
+        powderKegs.clear(); powderKegs.addAll(spec.powderKegs)
+        barricades.clear(); barricades.addAll(spec.barricades)
+        whirlpools.clear(); whirlpools.addAll(spec.whirlpools)
+        sinkingWrecks.clear()
         towers.clear(); towers.addAll(spec.towers)
         enemies.clear(); enemies.addAll(spec.enemies)
         monsters.clear(); monsters.addAll(spec.monsters)
@@ -112,6 +142,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
         lightningArcs.clear()
         particles.clear()
         cameraShake = 0f
+        stormFlash = 0f
     }
 
     fun showBanner(text: String, duration: Float = 2.0f) {
@@ -120,20 +151,28 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     fun step(rawDt: Float, input: InputState) {
+        if (pausedByUi) return
         val dt = Math3D.clamp(rawDt, 0f, 0.05f)
         worldTime += dt
         if (cameraShake > 0f) cameraShake = (cameraShake - dt * 2.8f).coerceAtLeast(0f)
+        if (stormFlash > 0f) stormFlash = (stormFlash - dt * 3.2f).coerceAtLeast(0f)
         if (statusBannerTimer > 0f) statusBannerTimer = (statusBannerTimer - dt).coerceAtLeast(0f)
 
+        for (w in whirlpools) w.phase += dt * 2.8f
+        for (k in powderKegs) k.bobPhase += dt * 3.1f
+        for (b in barricades) b.hitFlash = (b.hitFlash - dt * 3.5f).coerceAtLeast(0f)
+
         if (phase == GamePhase.TITLE) {
-            // Gentle idle camera/world animation on title screen
             updateMonsters(dt, passive = true)
+            updateAmbientWeather(dt)
             updateParticles(dt)
             return
         }
 
         if (phase == GamePhase.LEVEL_CLEAR) {
             levelTransitionTimer -= dt
+            updateSinkingWrecks(dt)
+            updateAmbientWeather(dt)
             updateParticles(dt)
             if (levelTransitionTimer <= 0f) {
                 if (levelIndex < LevelGenerator.TOTAL_LEVELS) {
@@ -147,6 +186,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
 
         if (phase != GamePhase.PLAYING) {
+            updateSinkingWrecks(dt)
             updateParticles(dt)
             return
         }
@@ -161,10 +201,13 @@ class GameWorld(private val sound: SoundEngine? = null) {
         updateEnemies(dt)
         updateTowers(dt)
         updateMonsters(dt, passive = false)
+        updateWhirlpools(dt)
         updateProjectiles(dt)
         updateMines(dt)
         updateLightningArcs(dt)
         updatePickups(dt)
+        updateSinkingWrecks(dt)
+        updateAmbientWeather(dt)
         updateParticles(dt)
 
         if (pendingLevelUps > 0 && phase == GamePhase.PLAYING) openSkillChoice()
@@ -213,12 +256,13 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     private fun spawnReinforcementWave() {
-        val edge = arenaHalfSize - 14f
+        val edge = arenaHalfSize - 20f
         val types = listOf(EnemyType.FIRESHIP, EnemyType.SLOOP, EnemyType.MORTAR_FRIGATE)
         for (i in 0 until 2) {
             val angle = rng.nextFloat() * 6.28318f
-            val sx = Math3D.clamp(player.x + cos(angle) * 52f, -edge, edge)
-            val sz = Math3D.clamp(player.z + sin(angle) * 52f, -edge, edge)
+            var sx = Math3D.clamp(player.x + cos(angle) * 48f, -edge, edge)
+            var sz = Math3D.clamp(player.z + sin(angle) * 48f, -edge, edge)
+            resolveWorldCollision(2.2f, sx, sz) { nx, nz, _ -> sx = nx; sz = nz }
             val type = types[rng.nextInt(types.size)]
             val hp = when (type) {
                 EnemyType.FIRESHIP -> 35f
@@ -237,13 +281,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         player.hitFlash = (player.hitFlash - dt * 3.5f).coerceAtLeast(0f)
         flameSfxTimer = (flameSfxTimer - dt).coerceAtLeast(0f)
 
-        // Virtual joystick steering: pushing stick turns ship smoothly toward desired direction
-        // Note: screen up = +Z in world space (camera looks from -Z toward +Z), screen right = -X or +X
-        // With camera at (px, py, pz - dist) looking at (px, 0, pz): +Z is UP on screen, -X is RIGHT on screen!
-        // Let's keep world +X = RIGHT on screen by placing camera at (px, py, pz + dist) looking toward -Z, OR
-        // let's map joyX directly: if camera is at (px, 24, pz - 18) looking at (px, 0, pz + 2), then:
-        // forward (+Z) is UP on screen, and (-X) is RIGHT on screen.
-        // So desired world vector for screen (joyX, joyY) where joyY = +1 is UP and joyX = +1 is RIGHT:
         val mag = hypot(input.joyX, input.joyY).coerceAtMost(1f)
         var targetRoll = 0f
         if (mag > 0.12f) {
@@ -266,8 +303,8 @@ class GameWorld(private val sound: SoundEngine? = null) {
         player.x += Math3D.forwardX(player.yaw) * player.speed * dt
         player.z += Math3D.forwardZ(player.yaw) * player.speed * dt
 
-        // Keep inside arena and outside islands
-        resolveArenaAndIslandCollision(player.radius, player.x, player.z) { nx, nz, collided ->
+        // Keep inside arena and outside islands, seawalls, arch pillars, barricades & solid landmarks
+        resolveWorldCollision(player.radius, player.x, player.z) { nx, nz, collided ->
             player.x = nx
             player.z = nz
             if (collided) player.speed *= 0.65f
@@ -308,7 +345,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         val fwdX = Math3D.forwardX(player.yaw)
         val fwdZ = Math3D.forwardZ(player.yaw)
 
-        // 3 cannonballs along the ship's hull
         for (i in -1..1) {
             val offsetFwd = i * 0.85f
             val sx = player.x + fwdX * offsetFwd + sideX * 1.35f
@@ -325,14 +361,12 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     fromPlayer = true
                 )
             )
-            // Cannon smoke puff
             spawnParticle(
                 sx, 1.0f, sz,
                 sideX * 4f, 1.8f, sideZ * 4f,
                 0.65f, Vec3(0.88f, 0.86f, 0.80f), 0.38f, gravity = -0.8f
             )
         }
-        // Recoil roll
         player.roll += if (isStarboard) -0.14f else 0.14f
         cameraShake = (cameraShake + 0.35f).coerceAtMost(1.0f)
         sound?.playCannon()
@@ -432,7 +466,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
         val dmgMult = player.lightningDamageMult
         var originX = player.x
         var originZ = player.z
-        val hitEnemyIds = HashSet<Int>()
+        val hitIds = HashSet<Int>()
         var hits = 0
 
         for (bounce in 0 until chains) {
@@ -444,27 +478,35 @@ class GameWorld(private val sound: SoundEngine? = null) {
             var applyHit: (() -> Unit)? = null
 
             for (e in enemies) {
-                if (e.id in hitEnemyIds) continue
+                if (e.id in hitIds || e.hp <= 0f) continue
                 val d = Math3D.distanceXZ(originX, originZ, e.x, e.z)
                 if (d < bestDist) {
                     bestDist = d; targetX = e.x; targetZ = e.z
-                    applyHit = { hitEnemyIds.add(e.id); damageEnemy(e, dmg) }
+                    applyHit = { hitIds.add(e.id); damageEnemy(e, dmg) }
                 }
             }
             for (t in towers) {
-                if (t.id in hitEnemyIds) continue
+                if (t.id in hitIds || t.hp <= 0f) continue
                 val d = Math3D.distanceXZ(originX, originZ, t.x, t.z)
                 if (d < bestDist) {
                     bestDist = d; targetX = t.x; targetZ = t.z
-                    applyHit = { hitEnemyIds.add(t.id); damageTower(t, dmg) }
+                    applyHit = { hitIds.add(t.id); damageTower(t, dmg) }
                 }
             }
             for (m in monsters) {
-                if (m.id in hitEnemyIds) continue
+                if (m.id in hitIds || m.hp <= 0f) continue
                 val d = Math3D.distanceXZ(originX, originZ, m.x, m.z)
                 if (d < bestDist) {
                     bestDist = d; targetX = m.x; targetZ = m.z
-                    applyHit = { hitEnemyIds.add(m.id); damageMonster(m, dmg) }
+                    applyHit = { hitIds.add(m.id); damageMonster(m, dmg) }
+                }
+            }
+            for (keg in powderKegs.toList()) {
+                if (keg.id in hitIds || keg.hp <= 0f) continue
+                val d = Math3D.distanceXZ(originX, originZ, keg.x, keg.z)
+                if (d < bestDist) {
+                    bestDist = d; targetX = keg.x; targetZ = keg.z
+                    applyHit = { hitIds.add(keg.id); detonatePowderKeg(keg) }
                 }
             }
 
@@ -487,7 +529,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
 
         if (hits == 0) {
-            // Crackling discharge ahead of the bow
             val tx = player.x + Math3D.forwardX(player.yaw) * 9f
             val tz = player.z + Math3D.forwardZ(player.yaw) * 9f
             lightningArcs.add(LightningArc(player.x, player.z, tx, tz))
@@ -514,7 +555,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
             val distToPlayer = Math3D.distanceXZ(e.x, e.z, player.x, player.z)
             val angleToPlayer = Math3D.angleXZ(e.x, e.z, player.x, player.z)
 
-            // Desired heading based on enemy archetype
             val preferredDist = when (e.type) {
                 EnemyType.FIRESHIP -> 0f
                 EnemyType.MORTAR_FRIGATE -> 30f
@@ -532,11 +572,20 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 Math3D.wrapAngle(angleToPlayer + 1.45f * e.strafeDir)
             }
 
-            // Island avoidance
+            // Island & seawall obstacle avoidance
             for (isl in islands) {
                 val d = Math3D.distanceXZ(e.x, e.z, isl.x, isl.z)
                 if (d < isl.radius + 7f) {
                     desiredYaw = Math3D.angleXZ(isl.x, isl.z, e.x, e.z)
+                }
+            }
+            for (w in walls) {
+                val approxDist = Math3D.distanceXZ(e.x, e.z, w.x, w.z)
+                if (approxDist < maxOf(w.halfW, w.halfL) + 6f) {
+                    val push = computeObbPush(e.x, e.z, e.radius + 4.5f, w.x, w.z, w.halfW, w.halfL, w.yaw)
+                    if (push != null) {
+                        desiredYaw = atan2(push.first, push.second)
+                    }
                 }
             }
 
@@ -561,7 +610,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             e.x += Math3D.forwardX(e.yaw) * e.speed * dt
             e.z += Math3D.forwardZ(e.yaw) * e.speed * dt
 
-            resolveArenaAndIslandCollision(e.radius, e.x, e.z) { nx, nz, _ ->
+            resolveWorldCollision(e.radius, e.x, e.z) { nx, nz, _ ->
                 e.x = nx; e.z = nz
             }
 
@@ -577,7 +626,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 continue
             }
 
-            // Fire cannons / mortars if within range
             val fireRange = when (e.type) {
                 EnemyType.MORTAR_FRIGATE -> 40f
                 EnemyType.ADMIRAL_BOSS -> 34f
@@ -641,7 +689,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             val diff = Math3D.angleDiff(t.turretYaw, targetAngle)
             t.turretYaw = Math3D.wrapAngle(t.turretYaw + Math3D.clamp(diff, -1.8f * dt, 1.8f * dt))
 
-            if (dist < 32f && abs(diff) < 0.25f && t.fireCooldown <= 0f) {
+            if (dist < 34f && abs(diff) < 0.25f && t.fireCooldown <= 0f) {
                 val aimX = Math3D.forwardX(t.turretYaw)
                 val aimZ = Math3D.forwardZ(t.turretYaw)
                 projectiles.add(
@@ -679,15 +727,13 @@ class GameWorld(private val sound: SoundEngine? = null) {
             val angleToPlayer = Math3D.angleXZ(m.x, m.z, player.x, player.z)
 
             if (m.type == MonsterType.KRAKEN) {
-                // Kraken slowly stalks player and attacks with tentacle slam + water boulders
                 m.yaw = Math3D.wrapAngle(m.yaw + Math3D.clamp(Math3D.angleDiff(m.yaw, angleToPlayer), -1.2f * dt, 1.2f * dt))
                 if (dist > 7.5f && dist < 38f) {
                     m.x += Math3D.forwardX(m.yaw) * 3.2f * dt
                     m.z += Math3D.forwardZ(m.yaw) * 3.2f * dt
-                    resolveArenaAndIslandCollision(m.radius, m.x, m.z) { nx, nz, _ -> m.x = nx; m.z = nz }
+                    resolveWorldCollision(m.radius, m.x, m.z) { nx, nz, _ -> m.x = nx; m.z = nz }
                 }
                 if (dist < 6.2f && m.attackCooldown <= 0f) {
-                    // Tentacle slam!
                     damagePlayer(16f)
                     spawnSplash(player.x, player.z, 10)
                     m.attackCooldown = 1.6f
@@ -705,16 +751,14 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     sound?.playSplash()
                 }
             } else {
-                // Sea Serpent weaves in an S-curve toward the player
                 val weave = sin(m.animPhase * 0.9f) * 0.75f
                 val targetYaw = Math3D.wrapAngle(angleToPlayer + weave)
                 m.yaw = Math3D.wrapAngle(m.yaw + Math3D.clamp(Math3D.angleDiff(m.yaw, targetYaw), -2.4f * dt, 2.4f * dt))
                 val spd = 8.4f
                 m.x += Math3D.forwardX(m.yaw) * spd * dt
                 m.z += Math3D.forwardZ(m.yaw) * spd * dt
-                resolveArenaAndIslandCollision(m.radius, m.x, m.z) { nx, nz, _ -> m.x = nx; m.z = nz }
+                resolveWorldCollision(m.radius, m.x, m.z) { nx, nz, _ -> m.x = nx; m.z = nz }
 
-                // Update trailing body segments
                 var prevX = m.x
                 var prevZ = m.z
                 for (i in m.trailX.indices) {
@@ -753,6 +797,54 @@ class GameWorld(private val sound: SoundEngine? = null) {
         monsters.removeAll(toRemove.toSet())
     }
 
+    /**
+     * Swirling whirlpools pull player & enemy ships inward in a spiral and damage hulls at the core.
+     */
+    private fun updateWhirlpools(dt: Float) {
+        whirlpoolDmgTimer = (whirlpoolDmgTimer - dt).coerceAtLeast(0f)
+        for (w in whirlpools) {
+            // Pull player
+            val pdx = w.x - player.x
+            val pdz = w.z - player.z
+            val pDist = hypot(pdx, pdz)
+            if (pDist < w.outerRadius && pDist > 0.2f) {
+                val strength = (1f - pDist / w.outerRadius) * w.pullStrength
+                val rx = pdx / pDist
+                val rz = pdz / pDist
+                // Spiral inward + tangential swirl
+                val tx = -rz
+                val tz = rx
+                player.x += (rx * 0.72f + tx * 0.68f) * strength * dt
+                player.z += (rz * 0.72f + tz * 0.68f) * strength * dt
+                player.roll = Math3D.clamp(player.roll + 0.35f * dt, -0.35f, 0.35f)
+                if (pDist < w.coreRadius && whirlpoolDmgTimer <= 0f) {
+                    damagePlayer(9f)
+                    spawnSplash(player.x, player.z, 8)
+                    whirlpoolDmgTimer = 0.75f
+                }
+            }
+
+            // Pull enemies too (fun tactical hazard for kiting Fireships!)
+            for (e in enemies) {
+                if (e.hp <= 0f) continue
+                val edx = w.x - e.x
+                val edz = w.z - e.z
+                val eDist = hypot(edx, edz)
+                if (eDist < w.outerRadius && eDist > 0.2f) {
+                    val mult = if (e.type == EnemyType.ADMIRAL_BOSS) 0.35f else 1.0f
+                    val strength = (1f - eDist / w.outerRadius) * w.pullStrength * mult
+                    val rx = edx / eDist
+                    val rz = edz / eDist
+                    e.x += (rx * 0.72f - rz * 0.68f) * strength * dt
+                    e.z += (rz * 0.72f + rx * 0.68f) * strength * dt
+                    if (eDist < w.coreRadius) {
+                        damageEnemy(e, 18f * dt)
+                    }
+                }
+            }
+        }
+    }
+
     private fun updateProjectiles(dt: Float) {
         val iter = projectiles.iterator()
         while (iter.hasNext()) {
@@ -770,21 +862,38 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 continue
             }
 
-            // Water splash if cannonball drops below surface
             if (!p.isFlame && p.y <= 0f) {
                 spawnSplash(p.x, p.z, 4)
                 iter.remove()
                 continue
             }
 
-            // Hit islands (unless aiming at a tower on that island)
             var hitSolid = false
-            if (p.fromPlayer) {
-                for (t in towers) {
-                    if (t.hp > 0f && Math3D.distanceXZ(p.x, p.z, t.x, t.z) < t.radius + p.radius) {
-                        damageTower(t, p.damage)
+
+            // Any projectile can detonate a floating Powder Keg!
+            for (keg in powderKegs.toList()) {
+                if (keg.hp > 0f && Math3D.distanceXZ(p.x, p.z, keg.x, keg.z) < keg.radius + p.radius + 0.35f) {
+                    detonatePowderKeg(keg)
+                    hitSolid = true
+                    break
+                }
+            }
+
+            if (!hitSolid && p.fromPlayer) {
+                for (b in barricades.toList()) {
+                    if (b.hp > 0f && computeObbPush(p.x, p.z, p.radius, b.x, b.z, b.halfW, b.halfL, b.yaw) != null) {
+                        damageBarricade(b, p.damage)
                         hitSolid = true
                         break
+                    }
+                }
+                if (!hitSolid) {
+                    for (t in towers) {
+                        if (t.hp > 0f && Math3D.distanceXZ(p.x, p.z, t.x, t.z) < t.radius + p.radius) {
+                            damageTower(t, p.damage)
+                            hitSolid = true
+                            break
+                        }
                     }
                 }
                 if (!hitSolid) {
@@ -805,13 +914,14 @@ class GameWorld(private val sound: SoundEngine? = null) {
                         }
                     }
                 }
-            } else {
+            } else if (!hitSolid) {
                 if (Math3D.distanceXZ(p.x, p.z, player.x, player.z) < player.radius + p.radius) {
                     damagePlayer(p.damage)
                     hitSolid = true
                 }
             }
 
+            // Solid terrain / architecture hits (islands, walls, arch pillars)
             if (!hitSolid && !p.isFlame) {
                 for (isl in islands) {
                     if (Math3D.distanceXZ(p.x, p.z, isl.x, isl.z) < isl.radius * 0.85f && p.y < isl.heightScale * 1.4f) {
@@ -821,10 +931,106 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     }
                 }
             }
+            if (!hitSolid && !p.isFlame) {
+                for (w in walls) {
+                    if (p.y < w.height && computeObbPush(p.x, p.z, p.radius, w.x, w.z, w.halfW, w.halfL, w.yaw) != null) {
+                        spawnExplosion(p.x, p.y, p.z, 4)
+                        hitSolid = true
+                        break
+                    }
+                }
+            }
+            if (!hitSolid && !p.isFlame) {
+                for (arch in arches) {
+                    val c = cos(arch.yaw); val s = sin(arch.yaw)
+                    for (sign in listOf(-1f, 1f)) {
+                        val px = arch.x + sign * arch.spanHalf * c
+                        val pz = arch.z - sign * arch.spanHalf * s
+                        if (Math3D.distanceXZ(p.x, p.z, px, pz) < arch.pillarRadius + p.radius) {
+                            spawnExplosion(p.x, p.y, p.z, 4)
+                            hitSolid = true
+                            break
+                        }
+                    }
+                    if (hitSolid) break
+                }
+            }
 
             if (hitSolid) {
                 iter.remove()
             }
+        }
+    }
+
+    /**
+     * Triggers an explosive powder keg blast and chain-detonates any neighboring powder kegs!
+     */
+    fun detonatePowderKeg(initialKeg: PowderKeg) {
+        val queue = ArrayDeque<PowderKeg>()
+        queue.add(initialKeg)
+
+        while (queue.isNotEmpty()) {
+            val keg = queue.removeFirst()
+            if (keg.hp <= 0f) continue
+            keg.hp = 0f
+            powderKegs.remove(keg)
+
+            for (e in enemies) {
+                if (e.hp > 0f && Math3D.distanceXZ(keg.x, keg.z, e.x, e.z) <= keg.blastRadius + e.radius) {
+                    damageEnemy(e, keg.damage)
+                }
+            }
+            for (t in towers) {
+                if (t.hp > 0f && Math3D.distanceXZ(keg.x, keg.z, t.x, t.z) <= keg.blastRadius + t.radius) {
+                    damageTower(t, keg.damage)
+                }
+            }
+            for (m in monsters) {
+                if (m.hp > 0f && Math3D.distanceXZ(keg.x, keg.z, m.x, m.z) <= keg.blastRadius + m.radius) {
+                    damageMonster(m, keg.damage)
+                }
+            }
+            for (b in barricades.toList()) {
+                if (b.hp > 0f && computeObbPush(keg.x, keg.z, keg.blastRadius, b.x, b.z, b.halfW, b.halfL, b.yaw) != null) {
+                    damageBarricade(b, keg.damage)
+                }
+            }
+            if (Math3D.distanceXZ(keg.x, keg.z, player.x, player.z) < 5.5f) {
+                damagePlayer(14f)
+            }
+            // Chain detonation!
+            for (other in powderKegs) {
+                if (other.hp > 0f && Math3D.distanceXZ(keg.x, keg.z, other.x, other.z) <= keg.blastRadius) {
+                    queue.add(other)
+                }
+            }
+
+            spawnExplosion(keg.x, 1.1f, keg.z, 22)
+            spawnSplash(keg.x, keg.z, 12)
+            cameraShake = (cameraShake + 0.72f).coerceAtMost(1.0f)
+            sound?.playExplosion()
+        }
+    }
+
+    private fun damageBarricade(b: Barricade, amount: Float) {
+        b.hp -= amount
+        b.hitFlash = 1f
+        // Wood splinter sparks
+        for (i in 0 until 6) {
+            spawnParticle(
+                b.x + (rng.nextFloat() - 0.5f) * 3f, 1.0f, b.z + (rng.nextFloat() - 0.5f) * 3f,
+                (rng.nextFloat() - 0.5f) * 9f, 3f + rng.nextFloat() * 5f, (rng.nextFloat() - 0.5f) * 9f,
+                0.45f, Vec3(0.60f, 0.36f, 0.16f), 0.55f, gravity = 11f
+            )
+        }
+        if (b.hp <= 0f) {
+            barricades.remove(b)
+            score += 100
+            spawnExplosion(b.x, 1.2f, b.z, 18)
+            spawnSplash(b.x, b.z, 10)
+            showBanner("BARRICADA DESTRUÍDA!", 1.5f)
+            cameraShake = (cameraShake + 0.55f).coerceAtMost(1.0f)
+            sound?.playExplosion()
         }
     }
 
@@ -876,6 +1082,16 @@ class GameWorld(private val sound: SoundEngine? = null) {
         for (t in towers) {
             if (Math3D.distanceXZ(mine.x, mine.z, t.x, t.z) <= mine.blastRadius + t.radius) {
                 damageTower(t, mine.damage)
+            }
+        }
+        for (b in barricades.toList()) {
+            if (b.hp > 0f && computeObbPush(mine.x, mine.z, mine.blastRadius, b.x, b.z, b.halfW, b.halfL, b.yaw) != null) {
+                damageBarricade(b, mine.damage)
+            }
+        }
+        for (keg in powderKegs.toList()) {
+            if (keg.hp > 0f && Math3D.distanceXZ(mine.x, mine.z, keg.x, keg.z) <= mine.blastRadius) {
+                detonatePowderKeg(keg)
             }
         }
         spawnExplosion(mine.x, 0.8f, mine.z, 18)
@@ -934,6 +1150,75 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
+    private fun updateSinkingWrecks(dt: Float) {
+        val iter = sinkingWrecks.iterator()
+        while (iter.hasNext()) {
+            val w = iter.next()
+            w.timer += dt
+            if (w.timer >= w.duration) {
+                iter.remove()
+                continue
+            }
+            if (rng.nextFloat() < dt * 8f) {
+                spawnParticle(
+                    w.x + (rng.nextFloat() - 0.5f) * 1.4f, 1.0f, w.z + (rng.nextFloat() - 0.5f) * 1.4f,
+                    (rng.nextFloat() - 0.5f) * 1.2f, 2.2f, (rng.nextFloat() - 0.5f) * 1.2f,
+                    0.55f, Vec3(0.24f, 0.24f, 0.26f), 0.7f, gravity = -0.6f
+                )
+            }
+        }
+    }
+
+    private fun updateAmbientWeather(dt: Float) {
+        weatherTimer -= dt
+        if (biome == Biome.STORM) {
+            nextStormFlashTimer -= dt
+            if (nextStormFlashTimer <= 0f) {
+                stormFlash = 0.85f
+                nextStormFlashTimer = 5.5f + rng.nextFloat() * 7.5f
+            }
+        }
+        if (weatherTimer > 0f || particles.size > 210) return
+
+        when (biome) {
+            Biome.STORM -> {
+                weatherTimer = 0.04f
+                for (i in 0 until 2) {
+                    val rx = player.x + (rng.nextFloat() - 0.5f) * 44f
+                    val rz = player.z + (rng.nextFloat() - 0.5f) * 44f
+                    spawnParticle(
+                        rx, 16f + rng.nextFloat() * 4f, rz,
+                        -3.5f, -24f, -1.5f,
+                        0.18f, Vec3(0.68f, 0.80f, 0.94f), 0.75f, gravity = 0f
+                    )
+                }
+            }
+            Biome.VOLCANIC -> {
+                weatherTimer = 0.08f
+                val rx = player.x + (rng.nextFloat() - 0.5f) * 48f
+                val rz = player.z + (rng.nextFloat() - 0.5f) * 48f
+                spawnParticle(
+                    rx, 0.8f + rng.nextFloat() * 3f, rz,
+                    (rng.nextFloat() - 0.5f) * 2.5f, 2.8f + rng.nextFloat() * 2.5f, (rng.nextFloat() - 0.5f) * 2.5f,
+                    0.26f, Vec3(1.15f, 0.48f, 0.10f), 1.8f, gravity = -0.3f
+                )
+            }
+            Biome.ARCTIC -> {
+                weatherTimer = 0.06f
+                val rx = player.x + (rng.nextFloat() - 0.5f) * 48f
+                val rz = player.z + (rng.nextFloat() - 0.5f) * 48f
+                spawnParticle(
+                    rx, 15f + rng.nextFloat() * 4f, rz,
+                    1.6f + (rng.nextFloat() - 0.5f) * 1.4f, -3.4f, -0.8f,
+                    0.22f, Vec3(0.95f, 0.98f, 1.0f), 2.4f, gravity = 0f
+                )
+            }
+            Biome.TROPICAL -> {
+                weatherTimer = 0.25f
+            }
+        }
+    }
+
     private fun updateParticles(dt: Float) {
         val iter = particles.iterator()
         while (iter.hasNext()) {
@@ -951,6 +1236,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     private fun damageEnemy(e: EnemyShip, amount: Float) {
+        if (e.hp <= 0f) return
         e.hp -= amount
         e.hitFlash = 1f
         spawnExplosion(e.x, 1.2f, e.z, 5)
@@ -977,6 +1263,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                     awardKill(Progression.GOLD_SLOOP, Progression.XP_SLOOP)
                 }
             }
+            sinkingWrecks.add(SinkingWreck(e.type, e.x, e.z, e.yaw, rollDir = if (e.id % 2 == 0) 1f else -1f))
             spawnExplosion(e.x, 1.2f, e.z, 18)
             spawnSplash(e.x, e.z, 10)
             maybeDropLoot(e.x, e.z)
@@ -986,6 +1273,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     private fun damageTower(t: CoastalTower, amount: Float) {
+        if (t.hp <= 0f) return
         t.hp -= amount
         t.hitFlash = 1f
         spawnExplosion(t.x, t.baseY + 2.2f, t.z, 5)
@@ -999,6 +1287,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     private fun damageMonster(m: SeaMonster, amount: Float) {
+        if (m.hp <= 0f) return
         m.hp -= amount
         m.hitFlash = 1f
         spawnExplosion(m.x, 1.5f, m.z, 6)
@@ -1055,7 +1344,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
         applySkill(skill)
         pendingLevelUps = (pendingLevelUps - 1).coerceAtLeast(0)
         skillChoices.clear()
-        showBanner(" NV ", 1.6f)
+        showBanner("${skill.labelPt} NV ${player.rank(skill)}", 1.6f)
         if (pendingLevelUps > 0) openSkillChoice() else phase = GamePhase.PLAYING
         sound?.playPickup()
     }
@@ -1071,7 +1360,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
     private fun maybeDropLoot(x: Float, z: Float) {
         if (rng.nextFloat() < 0.65f) {
-            // Weighted drops: lightning ammo is deliberately rare
             val bag = listOf(
                 PickupType.REPAIR, PickupType.REPAIR, PickupType.REPAIR,
                 PickupType.FLAME_AMMO, PickupType.FLAME_AMMO, PickupType.FLAME_AMMO,
@@ -1083,7 +1371,56 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
-    private inline fun resolveArenaAndIslandCollision(
+    /**
+     * Computes minimum push-out vector `(pushX, pushZ)` if circle `(cx, cz, radius)` overlaps
+     * an oriented rectangle centered at `(bx, bz)` with half-extents `(halfW, halfL)` rotated by `yaw`.
+     * Matches OpenGL `Matrix.rotateM(..., yaw * RAD_TO_DEG, 0, 1, 0)`.
+     */
+    internal fun computeObbPush(
+        cx: Float, cz: Float, radius: Float,
+        bx: Float, bz: Float, halfW: Float, halfL: Float, yaw: Float
+    ): Pair<Float, Float>? {
+        val c = cos(yaw)
+        val s = sin(yaw)
+        val dx = cx - bx
+        val dz = cz - bz
+        // World -> local
+        val lx = dx * c - dz * s
+        val lz = dx * s + dz * c
+
+        val clampedX = Math3D.clamp(lx, -halfW, halfW)
+        val clampedZ = Math3D.clamp(lz, -halfL, halfL)
+        val diffX = lx - clampedX
+        val diffZ = lz - clampedZ
+        val distSq = diffX * diffX + diffZ * diffZ
+        if (distSq >= radius * radius) return null
+
+        val localPushX: Float
+        val localPushZ: Float
+        if (distSq > 1e-6f) {
+            val d = kotlin.math.sqrt(distSq)
+            val overlap = radius - d
+            localPushX = (diffX / d) * overlap
+            localPushZ = (diffZ / d) * overlap
+        } else {
+            // Circle center is inside box: push out along shallowest axis
+            val penX = halfW - abs(lx) + radius
+            val penZ = halfL - abs(lz) + radius
+            if (penX < penZ) {
+                localPushX = if (lx >= 0f) penX else -penX
+                localPushZ = 0f
+            } else {
+                localPushX = 0f
+                localPushZ = if (lz >= 0f) penZ else -penZ
+            }
+        }
+        // Local -> world
+        val wx = localPushX * c + localPushZ * s
+        val wz = -localPushX * s + localPushZ * c
+        return wx to wz
+    }
+
+    private inline fun resolveWorldCollision(
         radius: Float,
         x: Float,
         z: Float,
@@ -1093,6 +1430,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
         var nz = Math3D.clamp(z, -arenaHalfSize + radius, arenaHalfSize - radius)
         var hit = (nx != x || nz != z)
 
+        // Islands
         for (isl in islands) {
             val dx = nx - isl.x
             val dz = nz - isl.z
@@ -1105,6 +1443,63 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 hit = true
             }
         }
+
+        // Oriented seawalls, piers, coastal cliffs & glacial ridges
+        for (w in walls) {
+            val push = computeObbPush(nx, nz, radius, w.x, w.z, w.halfW, w.halfL, w.yaw)
+            if (push != null) {
+                nx += push.first
+                nz += push.second
+                hit = true
+            }
+        }
+
+        // Destructible timber barricades
+        for (b in barricades) {
+            if (b.hp <= 0f) continue
+            val push = computeObbPush(nx, nz, radius, b.x, b.z, b.halfW, b.halfL, b.yaw)
+            if (push != null) {
+                nx += push.first
+                nz += push.second
+                hit = true
+            }
+        }
+
+        // Bridge / Sea-arch pillars only (center span is open so ships sail underneath!)
+        for (arch in arches) {
+            val c = cos(arch.yaw)
+            val s = sin(arch.yaw)
+            for (sign in listOf(-1f, 1f)) {
+                val px = arch.x + sign * arch.spanHalf * c
+                val pz = arch.z - sign * arch.spanHalf * s
+                val dx = nx - px
+                val dz = nz - pz
+                val d = hypot(dx, dz)
+                val minDist = arch.pillarRadius + radius
+                if (d < minDist) {
+                    val push = if (d > 0.001f) minDist / d else 1f
+                    nx = px + dx * push
+                    nz = pz + dz * push
+                    hit = true
+                }
+            }
+        }
+
+        // Solid water landmarks (e.g., shipwrecks jutting out of open sea)
+        for (lm in landmarks) {
+            if (lm.solidRadius <= 0f) continue
+            val dx = nx - lm.x
+            val dz = nz - lm.z
+            val d = hypot(dx, dz)
+            val minDist = lm.solidRadius + radius
+            if (d < minDist) {
+                val push = if (d > 0.001f) minDist / d else 1f
+                nx = lm.x + dx * push
+                nz = lm.z + dz * push
+                hit = true
+            }
+        }
+
         apply(nx, nz, hit)
     }
 
@@ -1151,12 +1546,34 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     fun buildHudSnapshot(): HudSnapshot {
-        val blips = ArrayList<MinimapBlip>(islands.size + enemies.size + towers.size + monsters.size + pickups.size)
-        for (isl in islands) blips.add(MinimapBlip(isl.x, isl.z, 0))
+        val blips = ArrayList<MinimapBlip>(
+            islands.size + enemies.size + towers.size + monsters.size + pickups.size + powderKegs.size + whirlpools.size
+        )
+        for (isl in islands) blips.add(MinimapBlip(isl.x, isl.z, 0, isl.radius))
+        for (w in whirlpools) blips.add(MinimapBlip(w.x, w.z, 7, w.outerRadius))
+        for (k in powderKegs) blips.add(MinimapBlip(k.x, k.z, 6))
         for (e in enemies) blips.add(MinimapBlip(e.x, e.z, 1))
         for (t in towers) blips.add(MinimapBlip(t.x, t.z, 2))
         for (m in monsters) blips.add(MinimapBlip(m.x, m.z, 3))
-        for (p in pickups) blips.add(MinimapBlip(p.x, p.z, 4))
+        for (p in pickups) {
+            blips.add(MinimapBlip(p.x, p.z, if (p.type == PickupType.TREASURE) 5 else 4))
+        }
+
+        val boxes = ArrayList<MinimapBox>(walls.size + arches.size + barricades.size)
+        for (w in walls) {
+            val k = when (w.style) {
+                WallStyle.WOOD_PIER -> 1
+                WallStyle.ICE_RIDGE, WallStyle.VOLCANIC_WALL -> 2
+                else -> 0
+            }
+            boxes.add(MinimapBox(w.x, w.z, w.halfW, w.halfL, w.yaw, k))
+        }
+        for (a in arches) {
+            boxes.add(MinimapBox(a.x, a.z, a.spanHalf, 2.2f, a.yaw, 3))
+        }
+        for (b in barricades) {
+            boxes.add(MinimapBox(b.x, b.z, b.halfW, b.halfL, b.yaw, 4))
+        }
 
         val boss = enemies.firstOrNull { it.type == EnemyType.ADMIRAL_BOSS }
 
@@ -1165,6 +1582,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             levelIndex = levelIndex,
             totalLevels = LevelGenerator.TOTAL_LEVELS,
             levelName = levelName,
+            biome = biome,
             biomeName = biome.labelPt,
             objectiveText = currentObjectiveText(),
             bossName = if (boss != null) "NAVIO-ALMIRANTE" else "",
@@ -1188,8 +1606,10 @@ class GameWorld(private val sound: SoundEngine? = null) {
             playerYaw = player.yaw,
             arenaHalfSize = arenaHalfSize,
             blips = blips,
+            minimapBoxes = boxes,
             statusBanner = statusBanner,
-            statusBannerTimer = statusBannerTimer
+            statusBannerTimer = statusBannerTimer,
+            worldTime = worldTime
         )
     }
 }

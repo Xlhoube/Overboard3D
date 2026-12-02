@@ -1,8 +1,9 @@
 package com.overboard3d.engine
 
 /**
- * Modern shading: per-pixel lighting, soft shadow mapping, analytic water normals with
- * Fresnel/specular, plus post-processing (bloom, tone mapping, vignette).
+ * Modern shading: per-pixel lighting with procedural surface grain, soft shadow mapping,
+ * emissive accents for bloom, analytic water normals with Fresnel/caustics/specular,
+ * plus post-processing (bloom, tone mapping, vignette).
  */
 object Shaders {
 
@@ -65,6 +66,7 @@ object Shaders {
         uniform float uFogEnd;
         uniform float uAlpha;
         uniform float uFlash;
+        uniform float uEmissive;
         uniform mat4 uLightVP;
         uniform sampler2DShadow uShadowMap;
         uniform float uShadowTexel;
@@ -72,6 +74,15 @@ object Shaders {
         out vec4 fragColor;
 
         $SHADOW_FUNC
+
+        float surfaceGrain(vec3 wp, vec3 n) {
+            // Subtle world-space stone/timber micro-detail so large architecture feels sculpted
+            float coarse = sin(wp.x * 1.45 + wp.z * 1.15) * cos(wp.y * 2.1 - wp.x * 0.7);
+            float fine = sin(wp.x * 5.2 - wp.z * 4.7) * sin(wp.y * 6.4 + wp.z * 3.8);
+            // Faint masonry/plank horizontal stratification on vertical walls
+            float strata = sin(wp.y * 5.5) * (1.0 - abs(n.y));
+            return 1.0 + coarse * 0.055 + fine * 0.028 + strata * 0.035;
+        }
 
         void main() {
             vec3 N = normalize(vNormal);
@@ -82,6 +93,13 @@ object Shaders {
             float diff = max(ndl, 0.0);
             float sh = shadowFactor(vWorldPos, N);
 
+            float grain = mix(surfaceGrain(vWorldPos, N), 1.0, clamp(uEmissive, 0.0, 1.0));
+            vec3 albedo = vAlbedo * grain;
+
+            // Subtle wet darkening near waterline on rocks, cliffs, piers & walls
+            float waterline = smoothstep(-0.3, 1.05, vWorldPos.y);
+            albedo *= mix(0.76, 1.0, waterline);
+
             vec3 hemi = mix(vec3(0.20, 0.27, 0.36), vec3(0.50, 0.58, 0.68), N.y * 0.5 + 0.5);
             vec3 sunCol = uSunColor * 1.15;
 
@@ -89,9 +107,12 @@ object Shaders {
             float spec = pow(max(dot(N, H), 0.0), 40.0) * step(0.0, ndl) * 0.28;
             float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.22;
 
-            vec3 col = vAlbedo * (hemi + sunCol * diff * sh);
-            col += sunCol * spec * sh;
-            col += vec3(0.55, 0.70, 0.90) * rim * (0.5 + 0.5 * sh);
+            vec3 lit = albedo * (hemi + sunCol * diff * sh);
+            lit += sunCol * spec * sh;
+            lit += vec3(0.55, 0.70, 0.90) * rim * (0.5 + 0.5 * sh);
+
+            // Emissive self-illumination for beacons, lava craters, lanterns & flames
+            vec3 col = mix(lit, vAlbedo * 1.35, clamp(uEmissive, 0.0, 1.0));
             col = mix(col, vec3(1.0, 0.92, 0.75), clamp(uFlash, 0.0, 1.0));
 
             float fogF = clamp((vFogDist - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
@@ -178,6 +199,12 @@ object Shaders {
             vec3 deep = uWaterDeep;
             vec3 shallow = uWaterShallow;
             vec3 body = mix(deep, shallow, clamp(vWave * 1.2 + 0.5, 0.0, 1.0));
+
+            // Animated submerged caustic shimmer
+            float c1 = sin(x * 0.85 + t * 1.4) * cos(z * 0.78 - t * 1.1);
+            float c2 = sin((x - z) * 0.62 - t * 1.6);
+            float caustic = smoothstep(0.45, 0.98, abs(c1 + c2) * 0.6);
+            body += uWaterShallow * caustic * 0.18;
 
             vec3 skyHi = mix(uFogColor, vec3(0.45, 0.68, 0.95), 0.45);
             vec3 skyLo = mix(uFogColor, vec3(0.78, 0.88, 0.97), 0.35);

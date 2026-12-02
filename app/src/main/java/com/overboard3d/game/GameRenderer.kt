@@ -19,7 +19,8 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * OpenGL ES 3.0 renderer recreating Overboard!'s 3D top-down aesthetic with modern lighting, shadows and bloom.
+ * OpenGL ES 3.0 renderer recreating Overboard!'s 3D top-down maritime worlds with modern
+ * lighting, shadows, bloom, handcrafted biome architecture, bridges, lighthouses, and hazards.
  */
 class GameRenderer(
     private val world: GameWorld,
@@ -41,7 +42,7 @@ class GameRenderer(
     private var camWorldZ = 0f
     private var uDepthMvp = 0
 
-    // Reusable low-poly 3D meshes
+    // Core & ship meshes
     private lateinit var waterMesh: Mesh
     private lateinit var playerShipMesh: Mesh
     private lateinit var sloopMesh: Mesh
@@ -51,7 +52,25 @@ class GameRenderer(
     private lateinit var admiralBossMesh: Mesh
     private lateinit var towerMesh: Mesh
     private lateinit var turretMesh: Mesh
-    private lateinit var islandMeshes: List<Mesh>
+
+    // Biome-specific organic islands & architectural world meshes
+    private lateinit var biomeIslandMeshes: Map<Biome, List<Mesh>>
+    private lateinit var wallMeshes: Map<WallStyle, Mesh>
+    private lateinit var archMeshes: Map<ArchStyle, Mesh>
+    private lateinit var lighthouseMesh: Mesh
+    private lateinit var lighthouseBeamMesh: Mesh
+    private lateinit var harborVillageMesh: Mesh
+    private lateinit var shipwreckMesh: Mesh
+    private lateinit var volcanoVentMesh: Mesh
+    private lateinit var icebergSpireMesh: Mesh
+    private lateinit var ruinTempleMesh: Mesh
+    private lateinit var buoyMesh: Mesh
+    private lateinit var powderKegMesh: Mesh
+    private lateinit var barricadeMesh: Mesh
+    private lateinit var whirlpoolMesh: Mesh
+    private lateinit var seagullMesh: Mesh
+
+    // Monsters, pickups, weapons, particles
     private lateinit var krakenHeadMesh: Mesh
     private lateinit var tentacleMesh: Mesh
     private lateinit var serpentHeadMesh: Mesh
@@ -79,6 +98,7 @@ class GameRenderer(
     private var uSolidSunColor = 0
     private var uSolidTint = 0
     private var uSolidFlash = 0
+    private var uSolidEmissive = 0
     private var uSolidCamPos = 0
     private var uSolidLightVP = 0
     private var uSolidShadowMap = 0
@@ -108,7 +128,7 @@ class GameRenderer(
     private var lastFrameNanos = 0L
     private var hudAccum = 0f
     private var camX = 0f
-    private var camZ = -34f
+    private var camZ = -68f
     private val rng = Random(97)
 
     private val fogR = 0.08f
@@ -143,6 +163,7 @@ class GameRenderer(
         uSolidSunColor = solidShader.uniformLocation("uSunColor")
         uSolidTint = solidShader.uniformLocation("uTint")
         uSolidFlash = solidShader.uniformLocation("uFlash")
+        uSolidEmissive = solidShader.uniformLocation("uEmissive")
         uSolidCamPos = solidShader.uniformLocation("uCamPos")
         uSolidLightVP = solidShader.uniformLocation("uLightVP")
         uSolidShadowMap = solidShader.uniformLocation("uShadowMap")
@@ -168,10 +189,10 @@ class GameRenderer(
         uWaterFogColor = waterShader.uniformLocation("uFogColor")
         uWaterFogStart = waterShader.uniformLocation("uFogStart")
         uWaterFogEnd = waterShader.uniformLocation("uFogEnd")
-            }
+    }
 
     private fun buildAndUploadMeshes() {
-        waterMesh = MeshFactory.createWaterGrid(110f, 52).also { it.upload() }
+        waterMesh = MeshFactory.createWaterGrid(145f, 62).also { it.upload() }
         playerShipMesh = MeshFactory.createPirateShip(
             hullColor = Vec3(0.56f, 0.30f, 0.14f),
             deckColor = Vec3(0.76f, 0.56f, 0.32f),
@@ -222,11 +243,35 @@ class GameRenderer(
 
         towerMesh = MeshFactory.createCoastalTower().also { it.upload() }
         turretMesh = MeshFactory.createTowerTurret().also { it.upload() }
-        islandMeshes = listOf(
-            MeshFactory.createIsland(11).also { it.upload() },
-            MeshFactory.createIsland(29).also { it.upload() },
-            MeshFactory.createIsland(47).also { it.upload() }
-        )
+
+        // Distinct organic islands per biome (3 sculpted variants each)
+        biomeIslandMeshes = Biome.entries.associateWith { biome ->
+            listOf(
+                MeshFactory.createBiomeIsland(biome, 11).also { it.upload() },
+                MeshFactory.createBiomeIsland(biome, 29).also { it.upload() },
+                MeshFactory.createBiomeIsland(biome, 47).also { it.upload() }
+            )
+        }
+
+        // Architectural & coastal world meshes
+        wallMeshes = WallStyle.entries.associateWith { style ->
+            MeshFactory.createSeaWall(style).also { it.upload() }
+        }
+        archMeshes = ArchStyle.entries.associateWith { style ->
+            MeshFactory.createSeaArch(style).also { it.upload() }
+        }
+        lighthouseMesh = MeshFactory.createLighthouse().also { it.upload() }
+        lighthouseBeamMesh = MeshFactory.createLighthouseBeam().also { it.upload() }
+        harborVillageMesh = MeshFactory.createHarborVillage().also { it.upload() }
+        shipwreckMesh = MeshFactory.createShipwreck().also { it.upload() }
+        volcanoVentMesh = MeshFactory.createVolcanoVent().also { it.upload() }
+        icebergSpireMesh = MeshFactory.createIcebergSpire().also { it.upload() }
+        ruinTempleMesh = MeshFactory.createRuinTemple().also { it.upload() }
+        buoyMesh = MeshFactory.createBuoy().also { it.upload() }
+        powderKegMesh = MeshFactory.createPowderKeg().also { it.upload() }
+        barricadeMesh = MeshFactory.createBarricade().also { it.upload() }
+        whirlpoolMesh = MeshFactory.createWhirlpoolMesh().also { it.upload() }
+        seagullMesh = MeshFactory.createSeagull().also { it.upload() }
 
         krakenHeadMesh = MeshFactory.createKrakenHead().also { it.upload() }
         tentacleMesh = MeshFactory.createTentacle().also { it.upload() }
@@ -247,7 +292,7 @@ class GameRenderer(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height)
         val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 48f, aspect, 1.0f, 160f)
+        Matrix.perspectiveM(projMatrix, 0, 48f, aspect, 1.0f, 185f)
         post.resize(width, height)
     }
 
@@ -269,17 +314,30 @@ class GameRenderer(
 
     private fun renderScene(dt: Float) {
         var lightCx = 0f
-        var lightCz = 0f
-        // Smooth Overboard-style top-down angled camera
+        var lightCz = -34f
+
         if (world.phase == GamePhase.TITLE) {
-            val orbit = world.worldTime * 0.25f
-            camWorldX = sin(orbit) * 32f; camWorldY = 26f; camWorldZ = cos(orbit) * 32f - 10f
+            // Sweeping cinematic showcase orbit tailored to whichever sea is previewed on the title screen
+            val (focusX, focusZ, orbitR, camH) = when (world.biome) {
+                Biome.TROPICAL -> listOf(0f, -44f, 42f, 22f)
+                Biome.STORM -> listOf(0f, -12f, 44f, 24f)
+                Biome.VOLCANIC -> listOf(0f, -14f, 48f, 26f)
+                Biome.ARCTIC -> listOf(0f, -26f, 48f, 25f)
+            }
+            val orbit = world.worldTime * 0.20f
+            camWorldX = focusX + sin(orbit) * orbitR
+            camWorldY = camH
+            camWorldZ = focusZ + cos(orbit) * orbitR
+            lightCx = focusX
+            lightCz = focusZ
             Matrix.setLookAtM(
                 viewMatrix, 0,
-                sin(orbit) * 32f, 26f, cos(orbit) * 32f - 10f,
-                0f, 0f, 0f,
+                camWorldX, camWorldY, camWorldZ,
+                focusX, 2.2f, focusZ,
                 0f, 1f, 0f
             )
+            camX = focusX
+            camZ = focusZ
         } else {
             val targetX = world.player.x + Math3D.forwardX(world.player.yaw) * 2.5f
             val targetZ = world.player.z + Math3D.forwardZ(world.player.yaw) * 2.5f
@@ -288,28 +346,28 @@ class GameRenderer(
 
             val shakeX = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
             val shakeZ = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
-            camWorldX = camX + shakeX; camWorldY = 27.5f; camWorldZ = camZ - 18.5f + shakeZ
+            camWorldX = camX + shakeX; camWorldY = 28.5f; camWorldZ = camZ - 19.5f + shakeZ
             lightCx = camX; lightCz = camZ + 2.0f
 
             Matrix.setLookAtM(
                 viewMatrix, 0,
-                camX + shakeX, 27.5f, camZ - 18.5f + shakeZ,
+                camWorldX, camWorldY, camWorldZ,
                 camX, 0f, camZ + 2.0f,
                 0f, 1f, 0f
             )
         }
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        // Sun shadow map (orthographic, centred on the visible area)
+        // Sun shadow map (wider bounds so bridges, lighthouses & coastal cliffs cast full crisp shadows)
         val b = world.biome
         val sx = b.sunDir.x; val sy = b.sunDir.y; val sz = b.sunDir.z
         Matrix.setLookAtM(
             lightView, 0,
-            lightCx + sx * 70f, sy * 70f, lightCz + sz * 70f,
+            lightCx + sx * 75f, sy * 75f, lightCz + sz * 75f,
             lightCx, 0f, lightCz,
             0f, 1f, 0f
         )
-        Matrix.orthoM(lightProj, 0, -44f, 44f, -44f, 44f, 1f, 150f)
+        Matrix.orthoM(lightProj, 0, -54f, 54f, -54f, 54f, 1f, 165f)
         Matrix.multiplyMM(lightVP, 0, lightProj, 0, lightView, 0)
 
         shadowPassActive = true
@@ -322,25 +380,35 @@ class GameRenderer(
         GLES30.glEnable(GLES30.GL_BLEND)
         shadowPassActive = false
 
+        // Storm lightning flash brightens sky & sun dramatically
+        val flash = world.stormFlash
+        val fogRCur = (b.fogColor.x + flash * 0.45f).coerceAtMost(1f)
+        val fogGCur = (b.fogColor.y + flash * 0.52f).coerceAtMost(1f)
+        val fogBCur = (b.fogColor.z + flash * 0.65f).coerceAtMost(1f)
+        val sunRCur = b.sunColor.x + flash * 0.85f
+        val sunGCur = b.sunColor.y + flash * 0.90f
+        val sunBCur = b.sunColor.z + flash * 1.05f
+
         // Main pass (4x MSAA offscreen target)
         post.beginScene()
-        GLES30.glClearColor(b.fogColor.x, b.fogColor.y, b.fogColor.z, 1.0f)
+        GLES30.glClearColor(fogRCur, fogGCur, fogBCur, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         shadowMap.bind(1)
 
-        drawWater()
+        drawWater(fogRCur, fogGCur, fogBCur, sunRCur, sunGCur, sunBCur)
 
         solidShader.use()
         GLES30.glUniform3f(uSolidSunDir, b.sunDir.x, b.sunDir.y, b.sunDir.z)
-        GLES30.glUniform3f(uSolidSunColor, b.sunColor.x, b.sunColor.y, b.sunColor.z)
+        GLES30.glUniform3f(uSolidSunColor, sunRCur, sunGCur, sunBCur)
         GLES30.glUniform3f(uSolidCamPos, camWorldX, camWorldY, camWorldZ)
         GLES30.glUniformMatrix4fv(uSolidLightVP, 1, false, lightVP, 0)
         GLES30.glUniform1i(uSolidShadowMap, 1)
         GLES30.glUniform1f(uSolidShadowTexel, 1f / shadowMap.size)
-        GLES30.glUniform3f(uSolidFogColor, b.fogColor.x, b.fogColor.y, b.fogColor.z)
-        GLES30.glUniform1f(uSolidFogStart, 52f)
-        GLES30.glUniform1f(uSolidFogEnd, 118f)
+        GLES30.glUniform3f(uSolidFogColor, fogRCur, fogGCur, fogBCur)
+        GLES30.glUniform1f(uSolidFogStart, 58f)
+        GLES30.glUniform1f(uSolidFogEnd, 138f)
         GLES30.glUniform1f(uSolidAlpha, 1.0f)
+        GLES30.glUniform1f(uSolidEmissive, 0f)
         drawObjects(false)
 
         // Bloom + tone mapping + composite to screen
@@ -349,17 +417,89 @@ class GameRenderer(
 
     /** Draws all scene objects. In the shadow pass only opaque casters are drawn. */
     private fun drawObjects(shadow: Boolean) {
-        // Islands
-        val islTint = world.biome.islandTint
+        val currentBiomeIslands = biomeIslandMeshes[world.biome] ?: biomeIslandMeshes.values.first()
+
+        // 1. Biome-Specific Organic Islands (with shoreline foam skirts)
         for (isl in world.islands) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, isl.x, 0f, isl.z)
             Matrix.scaleM(modelMatrix, 0, isl.radius, isl.heightScale * 2.2f, isl.radius)
-            if (shadow) drawDepth(islandMeshes[isl.meshVariant % islandMeshes.size])
-            else drawSolidTinted(islandMeshes[isl.meshVariant % islandMeshes.size], islTint, 0f)
+            val mesh = currentBiomeIslands[isl.meshVariant % currentBiomeIslands.size]
+            if (shadow) drawDepth(mesh) else drawSolid(mesh, 0f)
         }
 
-        // Coastal Cannon Towers
+        // 2. Sculpted Perimeter Coastlines, Stone Fortress Seawalls, Wooden Piers & Glacial Ridges
+        val cliffTint = if (world.biome == Biome.STORM) Vec3(0.62f, 0.68f, 0.78f) else Vec3(1f, 1f, 1f)
+        for (w in world.walls) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, w.x, 0f, w.z)
+            Matrix.rotateM(modelMatrix, 0, w.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, w.halfW, w.height, w.halfL)
+            val mesh = wallMeshes[w.style] ?: continue
+            if (shadow) drawDepth(mesh)
+            else if (w.style == WallStyle.CLIFF_RIDGE) drawSolidTinted(mesh, cliffTint, 0f)
+            else drawSolid(mesh, 0f)
+        }
+
+        // 3. Monumental Bridges & Sea-Arches (cast dramatic overhead shadows on ships sailing under!)
+        for (a in world.arches) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, a.x, 0f, a.z)
+            Matrix.rotateM(modelMatrix, 0, a.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, a.spanHalf, 1f, 1f)
+            val mesh = archMeshes[a.style] ?: continue
+            if (shadow) drawDepth(mesh) else drawSolid(mesh, 0f)
+        }
+
+        // 4. Handcrafted Landmarks (Lighthouses, Harbor Villages, Shipwrecks, Volcano Vents, Ice Spires, Ruins, Buoys)
+        for (lm in world.landmarks) {
+            val bob = if (lm.type == LandmarkType.BUOY) sin(world.worldTime * 3.0f + lm.x) * 0.22f else 0f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, lm.x, lm.y + bob, lm.z)
+            Matrix.rotateM(modelMatrix, 0, lm.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, lm.scale, lm.scale, lm.scale)
+            val mesh = when (lm.type) {
+                LandmarkType.LIGHTHOUSE -> lighthouseMesh
+                LandmarkType.HARBOR_VILLAGE -> harborVillageMesh
+                LandmarkType.SHIPWRECK -> shipwreckMesh
+                LandmarkType.VOLCANO_VENT -> volcanoVentMesh
+                LandmarkType.ICEBERG_SPIRE -> icebergSpireMesh
+                LandmarkType.RUIN_TEMPLE -> ruinTempleMesh
+                LandmarkType.BUOY -> buoyMesh
+            }
+            if (shadow) {
+                drawDepth(mesh)
+            } else {
+                val emissive = when (lm.type) {
+                    LandmarkType.VOLCANO_VENT -> 0.14f
+                    LandmarkType.BUOY -> if (sin(world.worldTime * 4.5f + lm.x) > 0.2f) 0.35f else 0.05f
+                    else -> 0f
+                }
+                drawSolid(mesh, 0f, emissive)
+            }
+        }
+
+        // 5. Destructible Timber Sea-Barricades
+        for (bar in world.barricades) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, bar.x, 0f, bar.z)
+            Matrix.rotateM(modelMatrix, 0, bar.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, bar.halfW, 1.35f, bar.halfL)
+            if (shadow) drawDepth(barricadeMesh) else drawSolid(barricadeMesh, bar.hitFlash)
+        }
+
+        // 6. Floating Explosive Powder Kegs
+        for (keg in world.powderKegs) {
+            val bob = sin(keg.bobPhase) * 0.16f
+            val tilt = cos(keg.bobPhase * 0.8f) * 8f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, keg.x, bob, keg.z)
+            Matrix.rotateM(modelMatrix, 0, tilt, 0f, 0f, 1f)
+            Matrix.rotateM(modelMatrix, 0, keg.bobPhase * 12f, 0f, 1f, 0f)
+            if (shadow) drawDepth(powderKegMesh) else drawSolid(powderKegMesh, 0f, emissive = 0.08f)
+        }
+
+        // 7. Coastal Cannon Towers
         for (t in world.towers) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, t.x, t.baseY, t.z)
@@ -371,7 +511,7 @@ class GameRenderer(
             drawSolid(turretMesh, t.hitFlash)
         }
 
-        // Player Pirate Ship
+        // 8. Player Pirate Ship
         if (world.phase != GamePhase.GAME_OVER) {
             val bob = sin(world.worldTime * 3.1f) * 0.16f
             Matrix.setIdentityM(modelMatrix, 0)
@@ -381,23 +521,27 @@ class GameRenderer(
             drawSolid(playerShipMesh, world.player.hitFlash)
         }
 
-        // Enemy Pirate Ships
+        // 9. Enemy Pirate Ships
         for (e in world.enemies) {
             val bob = sin(world.worldTime * 2.8f + e.id) * 0.16f
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, e.x, bob, e.z)
             Matrix.rotateM(modelMatrix, 0, e.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
-            val mesh = when (e.type) {
-                EnemyType.ADMIRAL_BOSS -> admiralBossMesh
-                EnemyType.GALLEON -> galleonMesh
-                EnemyType.MORTAR_FRIGATE -> frigateMesh
-                EnemyType.FIRESHIP -> fireshipMesh
-                EnemyType.SLOOP -> sloopMesh
-            }
-            drawSolid(mesh, e.hitFlash)
+            drawSolid(shipMeshFor(e.type), e.hitFlash)
         }
 
-        // Sea Monsters (Kraken & Sea Serpent)
+        // 10. Sinking Defeated Enemy Wrecks
+        for (sw in world.sinkingWrecks) {
+            val frac = (sw.timer / sw.duration).coerceIn(0f, 1f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, sw.x, -frac * 3.8f, sw.z)
+            Matrix.rotateM(modelMatrix, 0, sw.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, frac * 78f * sw.rollDir, 0f, 0f, 1f)
+            Matrix.rotateM(modelMatrix, 0, frac * 26f, 1f, 0f, 0f)
+            drawSolid(shipMeshFor(sw.type), 0f)
+        }
+
+        // 11. Sea Monsters (Kraken & Sea Serpent)
         for (m in world.monsters) {
             if (m.type == MonsterType.KRAKEN) {
                 val bob = sin(m.animPhase) * 0.35f
@@ -406,7 +550,6 @@ class GameRenderer(
                 Matrix.rotateM(modelMatrix, 0, m.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
                 drawSolid(krakenHeadMesh, m.hitFlash)
 
-                // 6 animated thrashing tentacles radiating around the Kraken
                 for (i in 0 until 6) {
                     val baseAngle = m.yaw + (2.0 * PI * i / 6.0).toFloat()
                     val sway = sin(m.animPhase * 1.4f + i * 1.1f) * 26f
@@ -419,7 +562,6 @@ class GameRenderer(
                     drawSolid(tentacleMesh, m.hitFlash)
                 }
             } else {
-                // Sea Serpent head + undulating body segments
                 val headBob = sin(m.animPhase) * 0.35f
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, m.x, headBob, m.z)
@@ -437,7 +579,7 @@ class GameRenderer(
             }
         }
 
-        // Sea Mines
+        // 12. Sea Mines
         for (mine in world.mines) {
             val bob = sin(world.worldTime * 3.5f + mine.x) * 0.14f
             val blink = if (sin(mine.blinkPhase) > 0.3f) 0.5f else 0f
@@ -447,7 +589,7 @@ class GameRenderer(
             drawSolid(mineMesh, blink)
         }
 
-        // Pickups / Crates
+        // 13. Pickups / Crates
         for (pk in world.pickups) {
             val bob = sin(pk.bobPhase) * 0.22f
             Matrix.setIdentityM(modelMatrix, 0)
@@ -458,12 +600,39 @@ class GameRenderer(
                 PickupType.TREASURE -> treasureCrateMesh
                 else -> ammoCrateMesh
             }
-            drawSolid(mesh, 0.1f)
+            val em = if (pk.type == PickupType.TREASURE) 0.25f else 0.05f
+            drawSolid(mesh, 0.1f, emissive = em)
         }
 
         if (shadow) return
 
-        // Projectiles
+        // 14. Swirling 3D Whirlpools on ocean surface
+        for (wp in world.whirlpools) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, wp.x, 0.26f, wp.z)
+            Matrix.rotateM(modelMatrix, 0, -wp.phase * 52f, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, wp.outerRadius, 1.0f, wp.outerRadius)
+            drawSolid(whirlpoolMesh, 0f, emissive = 0.12f)
+        }
+
+        // 15. Circling Seagulls in Tropical skies
+        if (world.biome == Biome.TROPICAL) {
+            for (i in 0 until 6) {
+                val isl = world.islands[i % world.islands.size]
+                val ang = world.worldTime * (0.55f + (i % 3) * 0.12f) + i * 1.15f
+                val orbitR = isl.radius + 7.5f + (i % 2) * 4.5f
+                val gx = isl.x + cos(ang) * orbitR
+                val gz = isl.z + sin(ang) * orbitR
+                val gy = 11.5f + sin(world.worldTime * 1.8f + i) * 1.4f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, gx, gy, gz)
+                Matrix.rotateM(modelMatrix, 0, (-ang) * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
+                Matrix.scaleM(modelMatrix, 0, 1.35f, 1.35f, 1.35f)
+                drawSolid(seagullMesh, 0f)
+            }
+        }
+
+        // 16. Projectiles
         for (p in world.projectiles) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
@@ -472,10 +641,15 @@ class GameRenderer(
                 p.isVenom -> venomMesh
                 else -> cannonballMesh
             }
-            drawSolid(mesh, if (p.isFlame) 0.35f else 0f)
+            val em = when {
+                p.isFlame -> 0.85f
+                p.isVenom -> 0.55f
+                else -> 0f
+            }
+            drawSolid(mesh, if (p.isFlame) 0.35f else 0f, emissive = em)
         }
 
-        // Chain Lightning Bolts (segmented glowing arcs)
+        // 17. Chain Lightning Bolts (emissive electric arcs)
         for (arc in world.lightningArcs) {
             val segments = 6
             for (i in 0 until segments) {
@@ -485,25 +659,96 @@ class GameRenderer(
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, lx, 2.2f, lz)
                 Matrix.scaleM(modelMatrix, 0, 0.45f, 0.45f, 1.8f)
-                drawSolidTinted(particleMesh, Vec3(0.55f, 0.92f, 1.0f), 0.7f)
+                drawSolidTinted(particleMesh, Vec3(0.55f, 0.92f, 1.0f), 0.7f, emissive = 1.0f)
             }
         }
 
-        // Particles (explosions, smoke, splashes, fire)
+        // 18. Particles (explosions, smoke, splashes, fire, rain, snow, volcanic embers)
         for (pt in world.particles) {
             val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
             val s = pt.size * (0.4f + frac * 0.6f)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, pt.x, pt.y, pt.z)
             Matrix.scaleM(modelMatrix, 0, s, s, s)
-            drawSolidTinted(particleMesh, pt.color, 0.15f)
+            val bright = if (pt.color.x > 0.9f && pt.color.y > 0.3f) 0.65f else 0.1f
+            drawSolidTinted(particleMesh, pt.color, 0.15f, emissive = bright)
         }
+
+        // 19. Floating 3D Health Bars above damaged enemies, towers, monsters & barricades
+        for (e in world.enemies) {
+            if (e.hp > 0f && e.hp < e.maxHp && e.type != EnemyType.ADMIRAL_BOSS) {
+                drawWorldHealthBar(e.x, 4.9f, e.z, e.hp / e.maxHp, 3.2f)
+            }
+        }
+        for (t in world.towers) {
+            if (t.hp > 0f && t.hp < t.maxHp) {
+                drawWorldHealthBar(t.x, t.baseY + 5.2f, t.z, t.hp / t.maxHp, 3.6f)
+            }
+        }
+        for (m in world.monsters) {
+            if (m.hp > 0f && m.hp < m.maxHp) {
+                drawWorldHealthBar(m.x, 4.4f, m.z, m.hp / m.maxHp, 4.2f)
+            }
+        }
+        for (bar in world.barricades) {
+            if (bar.hp > 0f && bar.hp < bar.maxHp) {
+                drawWorldHealthBar(bar.x, 3.3f, bar.z, bar.hp / bar.maxHp, 3.8f)
+            }
+        }
+
+        // 20. Translucent Rotating Golden Lighthouse Searchlight Beams (depth-write off)
+        GLES30.glDepthMask(false)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glUniform1f(uSolidAlpha, 0.24f)
+        for (lm in world.landmarks) {
+            if (lm.type != LandmarkType.LIGHTHOUSE) continue
+            val beamYaw = (world.worldTime * 0.72f + lm.yaw) * Math3D.RAD_TO_DEG
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, lm.x, lm.y + 9.9f * lm.scale, lm.z)
+            Matrix.rotateM(modelMatrix, 0, beamYaw, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, lm.scale, lm.scale, lm.scale)
+            drawSolid(lighthouseBeamMesh, 0f, emissive = 1.0f)
+        }
+        GLES30.glUniform1f(uSolidAlpha, 1.0f)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthMask(true)
     }
 
-    private fun drawWater() {
+    private fun drawWorldHealthBar(x: Float, y: Float, z: Float, fracRaw: Float, width: Float) {
+        val frac = fracRaw.coerceIn(0f, 1f)
+        // Dark background bar
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, x, y, z)
+        Matrix.scaleM(modelMatrix, 0, width, 0.26f, 0.26f)
+        drawSolidTinted(particleMesh, Vec3(0.14f, 0.08f, 0.08f), 0f, emissive = 0.4f)
+
+        // Colored fill bar
+        val fillW = (width * frac).coerceAtLeast(0.15f)
+        val fillColor = when {
+            frac > 0.5f -> Vec3(0.24f, 0.88f, 0.42f)
+            frac > 0.25f -> Vec3(0.98f, 0.78f, 0.14f)
+            else -> Vec3(0.98f, 0.24f, 0.20f)
+        }
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, x + (width - fillW) * 0.5f, y + 0.06f, z)
+        Matrix.scaleM(modelMatrix, 0, fillW, 0.28f, 0.30f)
+        drawSolidTinted(particleMesh, fillColor, 0f, emissive = 0.85f)
+    }
+
+    private fun shipMeshFor(type: EnemyType): Mesh = when (type) {
+        EnemyType.ADMIRAL_BOSS -> admiralBossMesh
+        EnemyType.GALLEON -> galleonMesh
+        EnemyType.MORTAR_FRIGATE -> frigateMesh
+        EnemyType.FIRESHIP -> fireshipMesh
+        EnemyType.SLOOP -> sloopMesh
+    }
+
+    private fun drawWater(
+        fogR: Float, fogG: Float, fogB: Float,
+        sunR: Float, sunG: Float, sunB: Float
+    ) {
         waterShader.use()
         Matrix.setIdentityM(modelMatrix, 0)
-        // Follow player in quantized grid steps so water feels endless without sliding waves
         val snapX = (camX / 4f).toInt() * 4f
         val snapZ = (camZ / 4f).toInt() * 4f
         Matrix.translateM(modelMatrix, 0, snapX, 0f, snapZ)
@@ -515,27 +760,28 @@ class GameRenderer(
         GLES30.glUniform1f(uWaterTime, world.worldTime)
         GLES30.glUniform1f(uWaterWaveScale, b.waveScale)
         GLES30.glUniform3f(uWaterSunDir, b.sunDir.x, b.sunDir.y, b.sunDir.z)
-        GLES30.glUniform3f(uWaterSunColor, b.sunColor.x, b.sunColor.y, b.sunColor.z)
+        GLES30.glUniform3f(uWaterSunColor, sunR, sunG, sunB)
         GLES30.glUniform3f(uWaterDeep, b.waterDeep.x, b.waterDeep.y, b.waterDeep.z)
         GLES30.glUniform3f(uWaterShallow, b.waterShallow.x, b.waterShallow.y, b.waterShallow.z)
         GLES30.glUniform3f(uWaterCamPos, camWorldX, camWorldY, camWorldZ)
         GLES30.glUniformMatrix4fv(uWaterLightVP, 1, false, lightVP, 0)
         GLES30.glUniform1i(uWaterShadowMap, 1)
         GLES30.glUniform1f(uWaterShadowTexel, 1f / shadowMap.size)
-        GLES30.glUniform3f(uWaterFogColor, b.fogColor.x, b.fogColor.y, b.fogColor.z)
-        GLES30.glUniform1f(uWaterFogStart, 52f)
-        GLES30.glUniform1f(uWaterFogEnd, 118f)
+        GLES30.glUniform3f(uWaterFogColor, fogR, fogG, fogB)
+        GLES30.glUniform1f(uWaterFogStart, 58f)
+        GLES30.glUniform1f(uWaterFogEnd, 138f)
 
         waterMesh.draw()
     }
 
-    private fun drawSolid(mesh: Mesh, flash: Float) {
+    private fun drawSolid(mesh: Mesh, flash: Float, emissive: Float = 0f) {
         if (shadowPassActive) { drawDepth(mesh); return }
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uSolidMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(uSolidModel, 1, false, modelMatrix, 0)
         GLES30.glUniform3f(uSolidTint, 1f, 1f, 1f)
         GLES30.glUniform1f(uSolidFlash, flash)
+        GLES30.glUniform1f(uSolidEmissive, emissive)
         mesh.draw()
     }
 
@@ -545,18 +791,13 @@ class GameRenderer(
         mesh.draw()
     }
 
-    private fun drawSolidTinted(mesh: Mesh, tint: Vec3, flash: Float) {
+    private fun drawSolidTinted(mesh: Mesh, tint: Vec3, flash: Float, emissive: Float = 0f) {
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uSolidMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(uSolidModel, 1, false, modelMatrix, 0)
         GLES30.glUniform3f(uSolidTint, tint.x, tint.y, tint.z)
         GLES30.glUniform1f(uSolidFlash, flash)
+        GLES30.glUniform1f(uSolidEmissive, emissive)
         mesh.draw()
-    }
-
-    companion object {
-        private const val SUN_X = -0.45f
-        private const val SUN_Y = 0.82f
-        private const val SUN_Z = -0.35f
     }
 }

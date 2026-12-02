@@ -19,6 +19,9 @@ class SoundEngine {
     @Volatile
     var muted: Boolean = false
 
+    @Volatile
+    var masterVolume: Float = AudioState.DEFAULT_SFX_VOLUME
+
     private val cannonPcm: ShortArray by lazy { synthCannon() }
     private val explosionPcm: ShortArray by lazy { synthExplosion() }
     private val flamePcm: ShortArray by lazy { synthFlame() }
@@ -36,7 +39,8 @@ class SoundEngine {
     fun playSplash() = playAsync(splashPcm, 0.35f)
 
     private fun playAsync(pcm: ShortArray, volume: Float) {
-        if (muted) return
+        val scaled = (volume * masterVolume).coerceIn(0f, 1f)
+        if (muted || scaled <= 0.001f) return
         executor.execute {
             try {
                 val track = AudioTrack.Builder()
@@ -58,7 +62,7 @@ class SoundEngine {
                     .build()
 
                 track.write(pcm, 0, pcm.size)
-                track.setVolume(volume)
+                track.setVolume(scaled)
                 track.play()
                 val durationMs = (pcm.size * 1000L) / sampleRate + 30L
                 Thread.sleep(durationMs)

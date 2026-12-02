@@ -43,12 +43,134 @@ enum class PickupType {
     TREASURE
 }
 
+enum class WallStyle {
+    STONE_FORT,
+    WOOD_PIER,
+    CLIFF_RIDGE,
+    VOLCANIC_WALL,
+    ICE_RIDGE
+}
+
+enum class ArchStyle {
+    STONE_BRIDGE,
+    ROCK_ARCH,
+    IRON_BRIDGE,
+    ICE_ARCH
+}
+
+enum class LandmarkType {
+    LIGHTHOUSE,
+    HARBOR_VILLAGE,
+    SHIPWRECK,
+    VOLCANO_VENT,
+    ICEBERG_SPIRE,
+    RUIN_TEMPLE,
+    BUOY
+}
+
 data class Island(
     val x: Float,
     val z: Float,
     val radius: Float,
     val heightScale: Float,
     val meshVariant: Int
+)
+
+/**
+ * Oriented solid structure in the sea: coastal cliffs, stone fortress seawalls,
+ * wooden harbor docks, volcanic ridges, or glacial walls.
+ */
+data class SeaWall(
+    val x: Float,
+    val z: Float,
+    val halfW: Float,
+    val halfL: Float,
+    val yaw: Float = 0f,
+    val height: Float = 4.8f,
+    val style: WallStyle = WallStyle.STONE_FORT
+)
+
+/**
+ * Bridge or natural sea arch spanning a navigable channel.
+ * Ships collide only with the two side pillars at ±spanHalf and sail right underneath the span.
+ */
+data class SeaArch(
+    val x: Float,
+    val z: Float,
+    val yaw: Float = 0f,
+    val spanHalf: Float = 10.5f,
+    val pillarRadius: Float = 2.6f,
+    val clearanceY: Float = 7.2f,
+    val style: ArchStyle = ArchStyle.STONE_BRIDGE
+)
+
+/**
+ * Architectural & environmental landmark set-piece (lighthouses, pirate villages,
+ * shipwrecks, smoking volcanoes, glacial spires, ruins, navigation buoys).
+ */
+data class Landmark(
+    val x: Float,
+    val z: Float,
+    val y: Float = 0f,
+    val yaw: Float = 0f,
+    val scale: Float = 1f,
+    val type: LandmarkType,
+    val solidRadius: Float = 0f
+)
+
+/**
+ * Interactive floating explosive barrel. Shooting it triggers a huge blast and chain-detonates
+ * neighboring kegs, damaging enemies, towers, monsters, and destructible barricades.
+ */
+data class PowderKeg(
+    val id: Int,
+    val x: Float,
+    val z: Float,
+    var hp: Float = 12f,
+    var bobPhase: Float = 0f,
+    val blastRadius: Float = 12.0f,
+    val damage: Float = 78f,
+    val radius: Float = 1.15f
+)
+
+/**
+ * Destructible timber boom/barricade blocking a harbor shortcut or treasure cove.
+ */
+data class Barricade(
+    val id: Int,
+    val x: Float,
+    val z: Float,
+    val yaw: Float = 0f,
+    val halfW: Float = 6.5f,
+    val halfL: Float = 1.25f,
+    var hp: Float = 55f,
+    val maxHp: Float = 55f,
+    var hitFlash: Float = 0f
+)
+
+/**
+ * Swirling sea vortex that pulls nearby ships inward in a spiral and damages hulls near the core.
+ */
+data class Whirlpool(
+    val x: Float,
+    val z: Float,
+    val outerRadius: Float = 15.5f,
+    val coreRadius: Float = 3.4f,
+    val pullStrength: Float = 9.5f,
+    var phase: Float = 0f
+)
+
+/**
+ * Brief sinking animation for defeated enemy vessels before disappearing beneath the waves.
+ */
+data class SinkingWreck(
+    val type: EnemyType,
+    val x: Float,
+    val z: Float,
+    val yaw: Float,
+    var timer: Float = 0f,
+    val duration: Float = 1.65f,
+    val rollDir: Float = 1f
 )
 
 data class PlayerShip(
@@ -211,14 +333,25 @@ class InputState {
 data class MinimapBlip(
     val x: Float,
     val z: Float,
-    val kind: Int // 0 = island, 1 = enemy ship, 2 = tower, 3 = monster, 4 = pickup
+    val kind: Int, // 0=island, 1=enemy, 2=tower, 3=monster, 4=supply, 5=treasure, 6=keg, 7=whirlpool
+    val radius: Float = 0f
+)
+
+data class MinimapBox(
+    val x: Float,
+    val z: Float,
+    val halfW: Float,
+    val halfL: Float,
+    val yaw: Float,
+    val kind: Int // 0=stone/cliff wall, 1=pier, 2=ice/volcanic wall, 3=arch bridge, 4=barricade
 )
 
 data class HudSnapshot(
     val phase: GamePhase = GamePhase.TITLE,
     val levelIndex: Int = 1,
     val totalLevels: Int = 4,
-    val levelName: String = "BAÍA DOS PIRATAS",
+    val levelName: String = "BAÍA DOS TESOUROS",
+    val biome: Biome = Biome.TROPICAL,
     val biomeName: String = Biome.TROPICAL.labelPt,
     val objectiveText: String = "",
     val bossName: String = "",
@@ -240,8 +373,10 @@ data class HudSnapshot(
     val playerX: Float = 0f,
     val playerZ: Float = 0f,
     val playerYaw: Float = 0f,
-    val arenaHalfSize: Float = 70f,
+    val arenaHalfSize: Float = 110f,
     val blips: List<MinimapBlip> = emptyList(),
+    val minimapBoxes: List<MinimapBox> = emptyList(),
     val statusBanner: String = "",
-    val statusBannerTimer: Float = 0f
+    val statusBannerTimer: Float = 0f,
+    val worldTime: Float = 0f
 )

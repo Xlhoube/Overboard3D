@@ -133,6 +133,9 @@ class AmbientMusicEngine(private val sampleRate: Int = 22050) {
     @Volatile
     var muted: Boolean = false
 
+    @Volatile
+    var volume: Float = 0.28f
+
     private var thread: Thread? = null
 
     fun start() {
@@ -195,14 +198,18 @@ class AmbientMusicEngine(private val sampleRate: Int = 22050) {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
-            track.setVolume(0.28f)
-            track.play()
+            var appliedVol = volume.coerceIn(0f, 1f)
+            track.setVolume(appliedVol)
+            if (!muted && appliedVol > 0.001f) {
+                track.play()
+            }
 
             val buffer = ShortArray(2048)
             val silence = ShortArray(2048)
 
             while (running) {
-                if (paused || muted) {
+                val targetVol = volume.coerceIn(0f, 1f)
+                if (paused || muted || targetVol <= 0.001f) {
                     if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                         track.pause()
                         track.flush()
@@ -210,7 +217,13 @@ class AmbientMusicEngine(private val sampleRate: Int = 22050) {
                     Thread.sleep(120)
                     continue
                 }
+                if (kotlin.math.abs(targetVol - appliedVol) > 0.002f) {
+                    track.setVolume(targetVol)
+                    appliedVol = targetVol
+                }
                 if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    track.setVolume(targetVol)
+                    appliedVol = targetVol
                     track.play()
                 }
                 synth.fillBuffer(buffer)
