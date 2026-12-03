@@ -1,5 +1,9 @@
 package com.overboard3d
 
+import com.overboard3d.game.Biome
+import com.overboard3d.game.GamePhase
+import com.overboard3d.game.GameWorld
+import com.overboard3d.game.InputState
 import com.overboard3d.game.LevelGenerator
 import com.overboard3d.game.SeaWall
 import org.junit.Assert.assertFalse
@@ -33,6 +37,20 @@ class LabyrinthLevelTest {
                     "Player spawn in level $lvl overlaps seawall $wall",
                     overlapsSeaWall(spec.playerStartX, spec.playerStartZ, 1.8f, wall)
                 )
+            }
+        }
+    }
+
+    @Test
+    fun allLevelsStepAndBuildHudWithEmptyIslandsAndTropicalHasLandmarks() {
+        val world = GameWorld(sound = null)
+        for (lvl in 1..LevelGenerator.TOTAL_LEVELS) {
+            world.loadLevel(lvl, resetScore = (lvl == 1), targetPhase = GamePhase.TITLE)
+            world.step(0.033f, InputState())
+            val hud = world.buildHudSnapshot()
+            assertTrue("Level $lvl HUD should carry minimap boxes", hud.minimapBoxes.isNotEmpty())
+            if (world.biome == Biome.TROPICAL) {
+                assertTrue("Tropical level should provide landmarks for seagull anchors", world.landmarks.isNotEmpty())
             }
         }
     }

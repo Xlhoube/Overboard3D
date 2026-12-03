@@ -618,11 +618,25 @@ class GameRenderer(
         // 15. Circling Seagulls in Tropical skies
         if (world.biome == Biome.TROPICAL) {
             for (i in 0 until 6) {
-                val isl = world.islands[i % world.islands.size]
+                val (anchorX, anchorZ, baseRadius) = when {
+                    world.islands.isNotEmpty() -> {
+                        val isl = world.islands[i % world.islands.size]
+                        Triple(isl.x, isl.z, isl.radius)
+                    }
+                    world.landmarks.isNotEmpty() -> {
+                        val lm = world.landmarks[i % world.landmarks.size]
+                        Triple(lm.x, lm.z, 8.0f)
+                    }
+                    world.walls.isNotEmpty() -> {
+                        val w = world.walls[i % world.walls.size]
+                        Triple(w.x, w.z, 10.0f)
+                    }
+                    else -> Triple(0f, 0f, 16.0f)
+                }
                 val ang = world.worldTime * (0.55f + (i % 3) * 0.12f) + i * 1.15f
-                val orbitR = isl.radius + 7.5f + (i % 2) * 4.5f
-                val gx = isl.x + cos(ang) * orbitR
-                val gz = isl.z + sin(ang) * orbitR
+                val orbitR = baseRadius + 7.5f + (i % 2) * 4.5f
+                val gx = anchorX + cos(ang) * orbitR
+                val gz = anchorZ + sin(ang) * orbitR
                 val gy = 11.5f + sin(world.worldTime * 1.8f + i) * 1.4f
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, gx, gy, gz)
