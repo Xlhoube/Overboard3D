@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var inputState: InputState
     private lateinit var glView: GameSurfaceView
     private lateinit var hudView: HudOverlayView
+    private var lastUpdateCheckMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +91,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(hudView)
         setContentView(root)
 
+        lastUpdateCheckMs = System.currentTimeMillis()
         UpdateManager.checkForUpdates(this)
     }
 
@@ -136,6 +138,11 @@ class MainActivity : AppCompatActivity() {
         hideSystemBars()
         glView.onResume()
         ambientMusic.resume()
+        val now = System.currentTimeMillis()
+        if (now - lastUpdateCheckMs > 30_000L) {
+            lastUpdateCheckMs = now
+            UpdateManager.checkForUpdates(this)
+        }
     }
 
     override fun onPause() {

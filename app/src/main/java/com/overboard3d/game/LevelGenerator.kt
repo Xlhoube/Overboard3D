@@ -81,17 +81,7 @@ object LevelGenerator {
         var nextId = 1
         val half = 110f
 
-        val islands = listOf(
-            Island(-45f, -38f, 10.5f, 1.25f, 0),  // Harbor village bluff
-            Island(48f, -34f, 10.0f, 1.30f, 1),   // Lighthouse headland
-            Island(-54f, 36f, 9.5f, 1.15f, 2),    // West smuggler cove rock
-            Island(46f, 42f, 10.5f, 1.35f, 0),    // Northeast bastion isle
-            Island(0f, 6f, 8.5f, 1.15f, 1),       // Central lagoon fort isle
-            Island(-14f, 70f, 9.0f, 1.25f, 2),    // Northern ruins isle
-            Island(70f, 10f, 9.5f, 1.20f, 0),     // Eastern village isle
-            Island(-78f, -8f, 8.5f, 1.15f, 1),    // Western reef outcrop
-            Island(26f, 74f, 8.0f, 1.10f, 0)      // North cove headland
-        )
+        val islands = emptyList<Island>()
 
         val walls = ArrayList<SeaWall>().apply {
             addAll(buildPerimeterCoastline(half, WallStyle.CLIFF_RIDGE, 7.2f))
@@ -108,6 +98,15 @@ object LevelGenerator {
             add(SeaWall(29f, 36f, 12f, 3.0f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
             // Smuggler cove cliff wall creating a secret west inlet
             add(SeaWall(-74f, 44f, 12f, 3.8f, yaw = 0.25f, height = 6.2f, style = WallStyle.CLIFF_RIDGE))
+            // Labyrinth interior seawalls & fortress corridors
+            add(SeaWall(-45f, -36f, 12f, 4.6f, yaw = 0f, height = 5.4f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(48f, -34f, 11f, 3.8f, yaw = 0.1f, height = 5.6f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(0f, 6f, 8.5f, 3.5f, yaw = 0f, height = 5.2f, style = WallStyle.STONE_FORT))
+            add(SeaWall(46f, 42f, 11f, 3.8f, yaw = -0.1f, height = 5.6f, style = WallStyle.STONE_FORT))
+            add(SeaWall(-54f, 20f, 3.6f, 14f, yaw = 0f, height = 5.8f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(-16f, 70f, 12f, 3.6f, yaw = 0f, height = 5.6f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(72f, 10f, 3.6f, 14f, yaw = 0f, height = 5.6f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(0f, -14f, 16f, 3.2f, yaw = 0f, height = 5.0f, style = WallStyle.STONE_FORT))
         }
 
         // Navigable stone bridges & sea arches ships sail right underneath!
@@ -117,13 +116,13 @@ object LevelGenerator {
         )
 
         val landmarks = listOf(
-            // Tall striped lighthouse on the eastern harbor headland
-            Landmark(48f, -34f, y = 2.6f, yaw = 0f, scale = 1.05f, type = LandmarkType.LIGHTHOUSE),
-            // Pirate harbor villages with glowing windows
-            Landmark(-45f, -38f, y = 2.4f, yaw = 0.6f, scale = 1.05f, type = LandmarkType.HARBOR_VILLAGE),
-            Landmark(70f, 10f, y = 2.2f, yaw = -1.2f, scale = 0.95f, type = LandmarkType.HARBOR_VILLAGE),
-            // Ancient mossy ruins overlooking the northern lagoon
-            Landmark(-14f, 70f, y = 2.4f, yaw = 0.3f, scale = 1.0f, type = LandmarkType.RUIN_TEMPLE),
+            // Tall striped lighthouse on the eastern harbor seawall
+            Landmark(48f, -34f, y = 5.1f, yaw = 0f, scale = 1.05f, type = LandmarkType.LIGHTHOUSE),
+            // Pirate harbor villages on labyrinth bastions
+            Landmark(-50f, -36f, y = 4.9f, yaw = 0.6f, scale = 1.05f, type = LandmarkType.HARBOR_VILLAGE),
+            Landmark(72f, 16f, y = 5.1f, yaw = -1.2f, scale = 0.95f, type = LandmarkType.HARBOR_VILLAGE),
+            // Ancient mossy ruins overlooking the northern lagoon wall
+            Landmark(-16f, 70f, y = 5.1f, yaw = 0.3f, scale = 1.0f, type = LandmarkType.RUIN_TEMPLE),
             // Half-sunken galleon shipwrecks in shallow water
             Landmark(68f, -30f, y = 0f, yaw = 0.7f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
             Landmark(-68f, -26f, y = 0f, yaw = -0.9f, scale = 1.05f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
@@ -160,9 +159,9 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -45f, -32f, 1.8f),
-            CoastalTower(nextId++, 46f, 42f, 2.6f),
-            CoastalTower(nextId++, 0f, 6f, 2.2f)
+            CoastalTower(nextId++, -40f, -36f, 4.9f),
+            CoastalTower(nextId++, 46f, 42f, 5.1f),
+            CoastalTower(nextId++, 0f, 6f, 4.7f)
         )
 
         val enemies = listOf(
@@ -222,20 +221,11 @@ object LevelGenerator {
         var nextId = 100
         val half = 115f
 
-        val islands = listOf(
-            Island(-44f, -28f, 9.5f, 1.35f, 1),
-            Island(44f, -28f, 9.5f, 1.35f, 2),
-            Island(-50f, 38f, 10.0f, 1.40f, 0),
-            Island(50f, 38f, 10.0f, 1.40f, 1),
-            Island(0f, 70f, 11.0f, 1.50f, 2),
-            Island(0f, -74f, 9.5f, 1.30f, 0),
-            Island(-78f, 6f, 9.0f, 1.35f, 1),
-            Island(78f, 6f, 9.0f, 1.35f, 2)
-        )
+        val islands = emptyList<Island>()
 
         val walls = ArrayList<SeaWall>().apply {
             addAll(buildPerimeterCoastline(half, WallStyle.CLIFF_RIDGE, 8.8f))
-            // Jagged storm gorge cliffs creating a dramatic figure-8 strait
+            // Jagged storm gorge cliffs creating a dramatic labyrinth strait
             add(SeaWall(-26f, -14f, 11f, 3.6f, yaw = 0.12f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
             add(SeaWall(26f, -14f, 11f, 3.6f, yaw = -0.12f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
             add(SeaWall(-28f, 44f, 11f, 3.4f, yaw = -0.15f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
@@ -243,6 +233,15 @@ object LevelGenerator {
             // Broken stone jetty piers
             add(SeaWall(-56f, -28f, 9.0f, 2.4f, yaw = 0f, height = 3.2f, style = WallStyle.STONE_FORT))
             add(SeaWall(56f, -28f, 9.0f, 2.4f, yaw = 0f, height = 3.2f, style = WallStyle.STONE_FORT))
+            // Outer labyrinth storm walls
+            add(SeaWall(-44f, -24f, 10f, 3.6f, yaw = 0f, height = 6.2f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(44f, -24f, 10f, 3.6f, yaw = 0f, height = 6.2f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(-50f, 38f, 11f, 3.8f, yaw = -0.1f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(50f, 38f, 11f, 3.8f, yaw = 0.1f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(0f, 72f, 16f, 3.8f, yaw = 0f, height = 6.6f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(-78f, 6f, 3.8f, 18f, yaw = 0f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(78f, 6f, 3.8f, 18f, yaw = 0f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(0f, -74f, 16f, 3.8f, yaw = 0f, height = 6.0f, style = WallStyle.STONE_FORT))
         }
 
         val arches = listOf(
@@ -253,10 +252,10 @@ object LevelGenerator {
 
         val landmarks = listOf(
             // Dual storm lighthouses sweeping golden beams through the night fog
-            Landmark(-44f, -28f, y = 2.8f, yaw = 0f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
-            Landmark(50f, 38f, y = 2.8f, yaw = 1.8f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
-            // Haunted ruins atop northern rock
-            Landmark(0f, 70f, y = 2.8f, yaw = 0f, scale = 1.15f, type = LandmarkType.RUIN_TEMPLE),
+            Landmark(-49f, -24f, y = 5.6f, yaw = 0f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
+            Landmark(50f, 38f, y = 5.8f, yaw = 1.8f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
+            // Haunted ruins atop northern labyrinth wall
+            Landmark(0f, 72f, y = 6.0f, yaw = 0f, scale = 1.15f, type = LandmarkType.RUIN_TEMPLE),
             // Shipwreck graveyard jutting from stormy waves
             Landmark(-62f, -8f, y = 0f, yaw = 0.8f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
             Landmark(62f, -10f, y = 0f, yaw = -1.1f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
@@ -291,8 +290,8 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -44f, -20f, 2.0f),
-            CoastalTower(nextId++, 44f, -20f, 2.0f)
+            CoastalTower(nextId++, -39f, -24f, 5.6f),
+            CoastalTower(nextId++, 44f, -24f, 5.6f)
         )
 
         val enemies = listOf(
@@ -345,16 +344,7 @@ object LevelGenerator {
         var nextId = 200
         val half = 125f
 
-        val islands = listOf(
-            Island(-56f, -44f, 10.0f, 1.40f, 0),
-            Island(56f, -44f, 10.0f, 1.40f, 1),
-            Island(-60f, 44f, 10.5f, 1.45f, 2),
-            Island(60f, 44f, 10.5f, 1.45f, 0),
-            Island(0f, 0f, 12.0f, 1.60f, 1),
-            Island(0f, 82f, 10.0f, 1.35f, 2),
-            Island(-84f, 2f, 10.5f, 1.45f, 0),
-            Island(84f, 2f, 10.5f, 1.45f, 1)
-        )
+        val islands = emptyList<Island>()
 
         val walls = ArrayList<SeaWall>().apply {
             addAll(buildPerimeterCoastline(half, WallStyle.VOLCANIC_WALL, 9.2f))
@@ -368,6 +358,15 @@ object LevelGenerator {
             add(SeaWall(42f, -44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
             add(SeaWall(-46f, 44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
             add(SeaWall(46f, 44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
+            // Volcanic canyon bastions & fortress walls
+            add(SeaWall(-56f, -44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
+            add(SeaWall(56f, -44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
+            add(SeaWall(-60f, 44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
+            add(SeaWall(60f, 44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
+            add(SeaWall(0f, 0f, 10f, 5.0f, yaw = 0f, height = 6.8f, style = WallStyle.STONE_FORT))
+            add(SeaWall(-84f, 2f, 4.5f, 18f, yaw = 0f, height = 6.6f, style = WallStyle.VOLCANIC_WALL))
+            add(SeaWall(84f, 2f, 4.5f, 18f, yaw = 0f, height = 6.6f, style = WallStyle.VOLCANIC_WALL))
+            add(SeaWall(0f, 82f, 16f, 4.2f, yaw = 0f, height = 6.4f, style = WallStyle.VOLCANIC_WALL))
         }
 
         val arches = listOf(
@@ -377,10 +376,10 @@ object LevelGenerator {
         )
 
         val landmarks = listOf(
-            // 3 Towering smoking volcano vents glowing with molten magma
-            Landmark(-84f, 2f, y = 2.6f, yaw = 0f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
-            Landmark(84f, 2f, y = 2.6f, yaw = 1.2f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
-            Landmark(0f, 82f, y = 2.5f, yaw = 2.4f, scale = 1.30f, type = LandmarkType.VOLCANO_VENT),
+            // 3 Towering smoking volcano vents glowing with molten magma atop volcanic bastions
+            Landmark(-84f, 2f, y = 6.0f, yaw = 0f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
+            Landmark(84f, 2f, y = 6.0f, yaw = 1.2f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
+            Landmark(0f, 82f, y = 5.8f, yaw = 2.4f, scale = 1.30f, type = LandmarkType.VOLCANO_VENT),
             // Scorched shipwrecks & channel buoys
             Landmark(-34f, -68f, y = 0f, yaw = 0.5f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
             Landmark(36f, 66f, y = 0f, yaw = -1.3f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
@@ -414,11 +413,11 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -56f, -44f, 2.7f, hp = 90f, maxHp = 90f),
-            CoastalTower(nextId++, 56f, -44f, 2.7f, hp = 90f, maxHp = 90f),
-            CoastalTower(nextId++, -60f, 44f, 2.8f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, 60f, 44f, 2.8f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, 0f, 0f, 3.2f, hp = 120f, maxHp = 120f)
+            CoastalTower(nextId++, -56f, -44f, 5.7f, hp = 90f, maxHp = 90f),
+            CoastalTower(nextId++, 56f, -44f, 5.7f, hp = 90f, maxHp = 90f),
+            CoastalTower(nextId++, -60f, 44f, 5.7f, hp = 95f, maxHp = 95f),
+            CoastalTower(nextId++, 60f, 44f, 5.7f, hp = 95f, maxHp = 95f),
+            CoastalTower(nextId++, 0f, 0f, 6.3f, hp = 120f, maxHp = 120f)
         )
 
         val enemies = listOf(
@@ -473,18 +472,7 @@ object LevelGenerator {
         var nextId = 300
         val half = 135f
 
-        val islands = listOf(
-            Island(-64f, -48f, 11.0f, 1.35f, 2),
-            Island(64f, -48f, 11.0f, 1.35f, 0),
-            Island(-68f, 48f, 11.5f, 1.40f, 1),
-            Island(68f, 48f, 11.5f, 1.40f, 2),
-            Island(-32f, 10f, 8.5f, 1.20f, 0),
-            Island(32f, 10f, 8.5f, 1.20f, 1),
-            Island(-86f, 0f, 10.5f, 1.45f, 2),
-            Island(86f, 0f, 10.5f, 1.45f, 0),
-            Island(-42f, 92f, 10.0f, 1.35f, 1),
-            Island(42f, 92f, 10.0f, 1.35f, 2)
-        )
+        val islands = emptyList<Island>()
 
         val walls = ArrayList<SeaWall>().apply {
             addAll(buildPerimeterCoastline(half, WallStyle.ICE_RIDGE, 9.5f))
@@ -497,6 +485,17 @@ object LevelGenerator {
             // Imperial Citadel fortified stone breakwater protecting the Admiral's northern basin
             add(SeaWall(-32f, 36f, 14f, 3.2f, yaw = -0.12f, height = 5.4f, style = WallStyle.STONE_FORT))
             add(SeaWall(32f, 36f, 14f, 3.2f, yaw = 0.12f, height = 5.4f, style = WallStyle.STONE_FORT))
+            // Ice-channel labyrinth corridors
+            add(SeaWall(-64f, -48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(64f, -48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(-68f, 48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(68f, 48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(-26f, 8f, 4.2f, 16f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(26f, 8f, 4.2f, 16f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(-86f, 0f, 4.5f, 18f, yaw = 0f, height = 7.2f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(86f, 0f, 4.5f, 18f, yaw = 0f, height = 7.2f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(-42f, 92f, 14f, 4.2f, yaw = 0f, height = 7.0f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(42f, 92f, 14f, 4.2f, yaw = 0f, height = 7.0f, style = WallStyle.ICE_RIDGE))
         }
 
         val arches = listOf(
@@ -506,14 +505,14 @@ object LevelGenerator {
         )
 
         val landmarks = listOf(
-            // Towering crystalline iceberg spires
-            Landmark(-86f, 0f, y = 2.5f, yaw = 0.4f, scale = 1.35f, type = LandmarkType.ICEBERG_SPIRE),
-            Landmark(86f, 0f, y = 2.5f, yaw = -0.8f, scale = 1.35f, type = LandmarkType.ICEBERG_SPIRE),
-            Landmark(-42f, 92f, y = 2.5f, yaw = 1.1f, scale = 1.30f, type = LandmarkType.ICEBERG_SPIRE),
-            Landmark(42f, 92f, y = 2.5f, yaw = -1.4f, scale = 1.30f, type = LandmarkType.ICEBERG_SPIRE),
+            // Towering crystalline iceberg spires atop glacial labyrinth ridges
+            Landmark(-86f, 0f, y = 6.5f, yaw = 0.4f, scale = 1.35f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(86f, 0f, y = 6.5f, yaw = -0.8f, scale = 1.35f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(-42f, 92f, y = 6.4f, yaw = 1.1f, scale = 1.30f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(42f, 92f, y = 6.4f, yaw = -1.4f, scale = 1.30f, type = LandmarkType.ICEBERG_SPIRE),
             // Arctic lighthouse & frozen outpost village
-            Landmark(-68f, 48f, y = 2.8f, yaw = 0f, scale = 1.10f, type = LandmarkType.LIGHTHOUSE),
-            Landmark(68f, 48f, y = 2.4f, yaw = -0.7f, scale = 1.05f, type = LandmarkType.HARBOR_VILLAGE),
+            Landmark(-68f, 48f, y = 6.2f, yaw = 0f, scale = 1.10f, type = LandmarkType.LIGHTHOUSE),
+            Landmark(68f, 48f, y = 6.2f, yaw = -0.7f, scale = 1.05f, type = LandmarkType.HARBOR_VILLAGE),
             // Frozen wrecked ships in the ice fjord
             Landmark(52f, -24f, y = 0f, yaw = 0.9f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
             Landmark(-54f, -20f, y = 0f, yaw = -0.6f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.1f),
@@ -547,8 +546,8 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -64f, -48f, 2.7f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, 64f, -48f, 2.7f, hp = 95f, maxHp = 95f)
+            CoastalTower(nextId++, -64f, -48f, 6.2f, hp = 95f, maxHp = 95f),
+            CoastalTower(nextId++, 64f, -48f, 6.2f, hp = 95f, maxHp = 95f)
         )
 
         val enemies = listOf(

@@ -997,6 +997,11 @@ class HudOverlayView(
         canvas.restore()
 
         canvas.restore()
+
+        // Subtle version badge directly below the minimap during gameplay
+        subTextPaint.textAlign = Paint.Align.RIGHT
+        subTextPaint.textSize = unit * 0.022f
+        canvas.drawText(versionLabel, rect.right, rect.bottom + unit * 0.026f, subTextPaint)
     }
 
     private fun drawEndScreen(
