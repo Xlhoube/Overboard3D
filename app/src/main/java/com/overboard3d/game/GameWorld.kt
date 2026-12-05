@@ -7,12 +7,15 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Pure simulation of the Overboard 3D game world.
- * Runs on fixed/clamped delta steps and has no OpenGL dependencies so it can be unit-tested.
+ * Pure simulation of the Jojo Overboard game world:
+ * - 1942-style rectangular vertical sea corridors ending at a coastal fortress dock
+ * - Turn-based 3D fortress courtyard battles using the player's recruited crew
+ * - Post-level Port Shipyard for crew recruitment, crew training, and ship upgrades
  */
 class GameWorld(private val sound: SoundEngine? = null) {
     var phase: GamePhase = GamePhase.TITLE
@@ -25,7 +28,16 @@ class GameWorld(private val sound: SoundEngine? = null) {
     var survivalTimer: Float = 0f
     private var waveSpawnTimer: Float = 0f
     private var nextDynamicId: Int = 9000
-    var arenaHalfSize: Float = 110f
+
+    var arenaHalfX: Float = 44f
+    var arenaMinZ: Float = -24f
+    var arenaMaxZ: Float = 310f
+    var arenaHalfSize: Float = 155f
+    var scrollZ: Float = 0f
+    var endFortress: EndFortress = LevelGenerator.createLevel(1).endFortress
+    var dockProgress: Float = 0f
+    var seaBonusAwarded: Boolean = false
+
     var score: Int = 0
     var worldTime: Float = 0f
     var cameraShake: Float = 0f
@@ -37,6 +49,10 @@ class GameWorld(private val sound: SoundEngine? = null) {
     var pausedByUi: Boolean = false
 
     val player = PlayerShip()
+    val crew = ArrayList<CrewMember>()
+    var fortressBattle: FortressBattleState? = null
+    var portState: PortState? = null
+
     val islands = ArrayList<Island>()
     val walls = ArrayList<SeaWall>()
     val arches = ArrayList<SeaArch>()
@@ -93,8 +109,18 @@ class GameWorld(private val sound: SoundEngine? = null) {
         treasuresCollected = 0
         survivalTimer = if (missionType == MissionType.SURVIVE_WAVES) missionTarget.toFloat() else 0f
         waveSpawnTimer = 11f
+        arenaHalfX = spec.arenaHalfX
+        arenaMinZ = spec.arenaMinZ
+        arenaMaxZ = spec.arenaMaxZ
         arenaHalfSize = spec.arenaHalfSize
+        endFortress = spec.endFortress
+        scrollZ = spec.playerStartZ
+        dockProgress = 0f
+        seaBonusAwarded = false
+        fortressBattle = null
+        portState = null
         phase = targetPhase
+
         if (resetScore) {
             score = 0
             player.flameAmmo = 85
@@ -107,11 +133,20 @@ class GameWorld(private val sound: SoundEngine? = null) {
             player.maxHp = 100f
             pendingLevelUps = 0
             skillChoices.clear()
+            crew.clear()
+            crew.addAll(CrewFactory.createInitialCrew())
         } else {
-            // Refill partial supplies between levels
+            // Refill partial supplies between levels and restore crew health
             player.flameAmmo = (player.flameAmmo + 35).coerceAtMost(120)
             player.mineAmmo = (player.mineAmmo + 4).coerceAtMost(18)
             player.lightningAmmo = (player.lightningAmmo + 1).coerceAtMost(8)
+            if (crew.isEmpty()) crew.addAll(CrewFactory.createInitialCrew())
+            for (c in crew) {
+                c.hp = c.maxHp
+                c.energy = 1
+                c.guarding = false
+                c.actedThisTurn = false
+            }
         }
 
         player.x = spec.playerStartX
@@ -169,6 +204,17 @@ class GameWorld(private val sound: SoundEngine? = null) {
             return
         }
 
+        if (phase == GamePhase.FORTRESS_BATTLE) {
+            updateFortressBattle(dt)
+            updateParticles(dt)
+            return
+        }
+
+        if (phase == GamePhase.PORT_UPGRADE) {
+            updateParticles(dt)
+            return
+        }
+
         if (phase == GamePhase.LEVEL_CLEAR) {
             levelTransitionTimer -= dt
             updateSinkingWrecks(dt)
@@ -176,8 +222,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             updateParticles(dt)
             if (levelTransitionTimer <= 0f) {
                 if (levelIndex < LevelGenerator.TOTAL_LEVELS) {
-                    loadLevel(levelIndex + 1, resetScore = false, targetPhase = GamePhase.PLAYING)
-                    showBanner("NÍVEL $levelIndex: $levelName", 2.5f)
+                    openPortUpgrades()
                 } else {
                     phase = GamePhase.VICTORY
                 }
@@ -221,16 +266,17 @@ class GameWorld(private val sound: SoundEngine? = null) {
             }
         }
 
-        // Check victory / level clear
-        if (phase == GamePhase.PLAYING && isMissionComplete()) {
-            phase = GamePhase.LEVEL_CLEAR
-            levelTransitionTimer = 2.6f
-            score += 500 * levelIndex
-            showBanner(
-                if (levelIndex < LevelGenerator.TOTAL_LEVELS) "MISSÃO CONCLUÍDA!" else "VITÓRIA DOS MARES!",
-                2.5f
-            )
+        // Optional sea-corridor bonus objective reward (level completes by docking at EndFortress!)
+        if (phase == GamePhase.PLAYING && !seaBonusAwarded && isMissionComplete()) {
+            seaBonusAwarded = true
+            awardKill(150, 40)
+            score += 250
+            showBanner("BÓNUS CONQUISTADO! SEGUE PARA A FORTALEZA!", 2.4f)
             sound?.playPickup()
+        }
+
+        if (phase == GamePhase.PLAYING) {
+            updateFortressDocking(dt)
         }
     }
 
@@ -239,29 +285,51 @@ class GameWorld(private val sound: SoundEngine? = null) {
         return when (missionType) {
             MissionType.TREASURE_HUNT -> treasuresCollected >= missionTarget || allCleared
             MissionType.DESTROY_FORTS -> towers.isEmpty()
-            MissionType.SURVIVE_WAVES -> survivalTimer <= 0f
+            MissionType.SURVIVE_WAVES -> survivalTimer <= 0f || allCleared
             MissionType.BOSS_HUNT -> enemies.none { it.type == EnemyType.ADMIRAL_BOSS }
         }
     }
 
-    fun currentObjectiveText(): String = when (missionType) {
-        MissionType.TREASURE_HUNT -> "TESOUROS: $treasuresCollected / $missionTarget"
-        MissionType.DESTROY_FORTS -> "FORTALEZAS: ${towers.size} RESTANTES"
-        MissionType.SURVIVE_WAVES -> "SOBREVIVER: ${survivalTimer.toInt()}s"
-        MissionType.BOSS_HUNT -> if (enemies.any { it.type == EnemyType.ADMIRAL_BOSS }) {
-            "DERROTAR O ALMIRANTE"
+    fun currentObjectiveText(): String {
+        val distToDock = Math3D.distanceXZ(player.x, player.z, endFortress.dockX, endFortress.dockZ).toInt()
+        if (distToDock <= 38) {
+            return "⚓ ENCOSTA EM ${endFortress.name} (${distToDock}m)"
+        }
+        val pct = (((player.z - arenaMinZ) / (endFortress.dockZ - arenaMinZ).coerceAtLeast(1f)) * 100f)
+            .toInt().coerceIn(0, 100)
+        return when (missionType) {
+            MissionType.TREASURE_HUNT -> "AVANÇO $pct% • TESOUROS $treasuresCollected/$missionTarget"
+            MissionType.DESTROY_FORTS -> "AVANÇO $pct% • TORRES ${towers.size}"
+            MissionType.SURVIVE_WAVES -> "AVANÇO $pct% • FORTALEZA A ${distToDock}m"
+            MissionType.BOSS_HUNT -> if (enemies.any { it.type == EnemyType.ADMIRAL_BOSS }) {
+                "AVANÇO $pct% • ALMIRANTE + FORTALEZA"
+            } else {
+                "ENCOSTA NA ${endFortress.name} (${distToDock}m)"
+            }
+        }
+    }
+
+    private fun updateFortressDocking(dt: Float) {
+        val dist = Math3D.distanceXZ(player.x, player.z, endFortress.dockX, endFortress.dockZ)
+        if (dist <= endFortress.dockRadius) {
+            dockProgress = (dockProgress + dt * 1.5f).coerceAtMost(1f)
+            if (statusBannerTimer <= 0.1f) {
+                showBanner("⚓ A ATRACAR EM ${endFortress.name}...", 0.6f)
+            }
+            if (dockProgress >= 1f) {
+                enterFortressBattle()
+            }
         } else {
-            "ALMIRANTE DERROTADO!"
+            dockProgress = (dockProgress - dt * 1.8f).coerceAtLeast(0f)
         }
     }
 
     private fun spawnReinforcementWave() {
-        val edge = arenaHalfSize - 20f
+        val edgeX = arenaHalfX - 10f
         val types = listOf(EnemyType.FIRESHIP, EnemyType.SLOOP, EnemyType.MORTAR_FRIGATE)
         for (i in 0 until 2) {
-            val angle = rng.nextFloat() * 6.28318f
-            var sx = Math3D.clamp(player.x + cos(angle) * 48f, -edge, edge)
-            var sz = Math3D.clamp(player.z + sin(angle) * 48f, -edge, edge)
+            var sx = (rng.nextFloat() * 2f - 1f) * edgeX
+            var sz = (scrollZ + 32f + rng.nextFloat() * 14f).coerceAtMost(endFortress.dockZ - 16f)
             resolveWorldCollision(2.2f, sx, sz) { nx, nz, _ -> sx = nx; sz = nz }
             val type = types[rng.nextInt(types.size)]
             val hp = when (type) {
@@ -269,7 +337,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 EnemyType.MORTAR_FRIGATE -> 85f
                 else -> 50f
             }
-            enemies.add(EnemyShip(nextDynamicId++, type, sx, sz, angle + 3.14f, hp = hp, maxHp = hp))
+            enemies.add(EnemyShip(nextDynamicId++, type, sx, sz, 3.14f, hp = hp, maxHp = hp))
         }
         showBanner("VAGA INIMIGA A CAMINHO!", 1.8f)
     }
@@ -303,7 +371,18 @@ class GameWorld(private val sound: SoundEngine? = null) {
         player.x += Math3D.forwardX(player.yaw) * player.speed * dt
         player.z += Math3D.forwardZ(player.yaw) * player.speed * dt
 
-        // Keep inside arena and outside islands, seawalls, arch pillars, barricades & solid landmarks
+        // 1942 gentle northward arcade camera advance + keeping ship inside active screen window
+        val dockFrontier = (endFortress.dockZ - 14f).coerceAtLeast(arenaMinZ)
+        scrollZ = (scrollZ + 2.0f * dt).coerceAtMost(dockFrontier)
+        if (player.z > scrollZ + 4f) {
+            scrollZ = maxOf(scrollZ, (player.z - 4f).coerceAtMost(dockFrontier))
+        }
+        val minAllowedZ = maxOf(arenaMinZ + 4f, scrollZ - 22f)
+        val maxAllowedZ = minOf(endFortress.z - 6f, scrollZ + 44f)
+        player.x = Math3D.clamp(player.x, -arenaHalfX + player.radius + 4f, arenaHalfX - player.radius - 4f)
+        player.z = Math3D.clamp(player.z, minAllowedZ, maxAllowedZ)
+
+        // Resolve solid world collisions AFTER clamping so ship is never wedged against rear scroll edge
         resolveWorldCollision(player.radius, player.x, player.z) { nx, nz, collided ->
             player.x = nx
             player.z = nz
@@ -322,17 +401,14 @@ class GameWorld(private val sound: SoundEngine? = null) {
             )
         }
 
-        // Fire Port (Left) Broadside
         if (input.firePort && player.portCooldown <= 0f) {
             fireBroadside(isStarboard = false)
             player.portCooldown = 0.52f * player.reloadMult
         }
-        // Fire Starboard (Right) Broadside
         if (input.fireStarboard && player.starboardCooldown <= 0f) {
             fireBroadside(isStarboard = true)
             player.starboardCooldown = 0.52f * player.reloadMult
         }
-        // Fire Special Weapon
         if (input.fireSpecial && player.specialCooldown <= 0f) {
             fireSpecialWeapon()
         }
@@ -545,6 +621,10 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 continue
             }
             e.hitFlash = (e.hitFlash - dt * 3.5f).coerceAtLeast(0f)
+
+            // 1942 corridor staging: enemies sleep until the player advances near them
+            if (e.z > player.z + 75f || e.z < scrollZ - 50f) continue
+
             e.fireCooldown -= dt
             e.aiTimer -= dt
             if (e.aiTimer <= 0f) {
@@ -572,7 +652,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 Math3D.wrapAngle(angleToPlayer + 1.45f * e.strafeDir)
             }
 
-            // Island & seawall obstacle avoidance
             for (isl in islands) {
                 val d = Math3D.distanceXZ(e.x, e.z, isl.x, isl.z)
                 if (d < isl.radius + 7f) {
@@ -614,7 +693,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 e.x = nx; e.z = nz
             }
 
-            // Fireship kamikaze ramming blast
             if (e.type == EnemyType.FIRESHIP) {
                 if (distToPlayer < player.radius + e.radius + 1.1f) {
                     damagePlayer(24f)
@@ -682,6 +760,8 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 continue
             }
             t.hitFlash = (t.hitFlash - dt * 3.5f).coerceAtLeast(0f)
+            if (t.z > player.z + 75f || t.z < scrollZ - 50f) continue
+
             t.fireCooldown -= dt
 
             val dist = Math3D.distanceXZ(t.x, t.z, player.x, player.z)
@@ -721,6 +801,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             m.hitFlash = (m.hitFlash - dt * 3.5f).coerceAtLeast(0f)
             m.animPhase += dt * (if (m.type == MonsterType.KRAKEN) 2.8f else 4.2f)
             if (passive) continue
+            if (m.z > player.z + 75f || m.z < scrollZ - 50f) continue
 
             m.attackCooldown -= dt
             val dist = Math3D.distanceXZ(m.x, m.z, player.x, player.z)
@@ -797,13 +878,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
         monsters.removeAll(toRemove.toSet())
     }
 
-    /**
-     * Swirling whirlpools pull player & enemy ships inward in a spiral and damage hulls at the core.
-     */
     private fun updateWhirlpools(dt: Float) {
         whirlpoolDmgTimer = (whirlpoolDmgTimer - dt).coerceAtLeast(0f)
         for (w in whirlpools) {
-            // Pull player
             val pdx = w.x - player.x
             val pdz = w.z - player.z
             val pDist = hypot(pdx, pdz)
@@ -811,7 +888,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 val strength = (1f - pDist / w.outerRadius) * w.pullStrength
                 val rx = pdx / pDist
                 val rz = pdz / pDist
-                // Spiral inward + tangential swirl
                 val tx = -rz
                 val tz = rx
                 player.x += (rx * 0.72f + tx * 0.68f) * strength * dt
@@ -824,7 +900,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 }
             }
 
-            // Pull enemies too (fun tactical hazard for kiting Fireships!)
             for (e in enemies) {
                 if (e.hp <= 0f) continue
                 val edx = w.x - e.x
@@ -857,7 +932,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 p.vy -= 11.5f * dt
             }
 
-            if (p.life <= 0f || abs(p.x) > arenaHalfSize + 10f || abs(p.z) > arenaHalfSize + 10f) {
+            if (p.life <= 0f || abs(p.x) > arenaHalfX + 12f || p.z < arenaMinZ - 12f || p.z > arenaMaxZ + 12f) {
                 iter.remove()
                 continue
             }
@@ -870,7 +945,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
             var hitSolid = false
 
-            // Any projectile can detonate a floating Powder Keg!
             for (keg in powderKegs.toList()) {
                 if (keg.hp > 0f && Math3D.distanceXZ(p.x, p.z, keg.x, keg.z) < keg.radius + p.radius + 0.35f) {
                     detonatePowderKeg(keg)
@@ -921,7 +995,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 }
             }
 
-            // Solid terrain / architecture hits (islands, walls, arch pillars)
             if (!hitSolid && !p.isFlame) {
                 for (isl in islands) {
                     if (Math3D.distanceXZ(p.x, p.z, isl.x, isl.z) < isl.radius * 0.85f && p.y < isl.heightScale * 1.4f) {
@@ -962,9 +1035,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
-    /**
-     * Triggers an explosive powder keg blast and chain-detonates any neighboring powder kegs!
-     */
     fun detonatePowderKeg(initialKeg: PowderKeg) {
         val queue = ArrayDeque<PowderKeg>()
         queue.add(initialKeg)
@@ -998,7 +1068,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
             if (Math3D.distanceXZ(keg.x, keg.z, player.x, player.z) < 5.5f) {
                 damagePlayer(14f)
             }
-            // Chain detonation!
             for (other in powderKegs) {
                 if (other.hp > 0f && Math3D.distanceXZ(keg.x, keg.z, other.x, other.z) <= keg.blastRadius) {
                     queue.add(other)
@@ -1015,7 +1084,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
     private fun damageBarricade(b: Barricade, amount: Float) {
         b.hp -= amount
         b.hitFlash = 1f
-        // Wood splinter sparks
         for (i in 0 until 6) {
             spawnParticle(
                 b.x + (rng.nextFloat() - 0.5f) * 3f, 1.0f, b.z + (rng.nextFloat() - 0.5f) * 3f,
@@ -1219,6 +1287,405 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
+    // =========================================================================
+    // TURN-BASED FORTRESS BATTLE
+    // =========================================================================
+
+    /** Helper returning world position for crew slot [index] on screen-left (+X side). */
+    fun crewBattlePos(index: Int, total: Int): Pair<Float, Float> {
+        val spacing = 3.2f
+        val z = (index - (total - 1) * 0.5f) * spacing
+        return 6.2f to z
+    }
+
+    /** Helper returning world position for enemy slot [index] on screen-right (-X side). */
+    fun enemyBattlePos(index: Int, total: Int): Pair<Float, Float> {
+        val spacing = 3.4f
+        val z = (index - (total - 1) * 0.5f) * spacing
+        return -6.2f to z
+    }
+
+    fun enterFortressBattle() {
+        if (crew.isEmpty()) crew.addAll(CrewFactory.createInitialCrew())
+        for (c in crew) {
+            c.hp = c.maxHp
+            c.energy = 1
+            c.guarding = false
+            c.actedThisTurn = false
+            c.animProgress = 0f
+            c.hitFlash = 0f
+        }
+        val garrison = CrewFactory.createGarrisonForLevel(levelIndex)
+        projectiles.clear()
+        mines.clear()
+        lightningArcs.clear()
+        particles.clear()
+        dockProgress = 0f
+        fortressBattle = FortressBattleState(
+            levelIndex = levelIndex,
+            fortressName = endFortress.name,
+            enemies = garrison,
+            turnPhase = BattleTurnPhase.PLAYER_INPUT,
+            turnNumber = 1,
+            activeCrewIndex = 0,
+            selectedTargetIndex = 0,
+            combatLog = "INVASÃO A ${endFortress.name}! VEZ DE ${crew[0].name.uppercase()}."
+        )
+        phase = GamePhase.FORTRESS_BATTLE
+        showBanner("⚔ BATALHA NA ${endFortress.name}!", 2.2f)
+        sound?.playPickup()
+    }
+
+    fun selectBattleTarget(enemyIndex: Int) {
+        val b = fortressBattle ?: return
+        val e = b.enemies.getOrNull(enemyIndex) ?: return
+        if (e.isAlive) {
+            b.selectedTargetIndex = enemyIndex
+        }
+    }
+
+    fun performBattleAction(action: TurnAction) {
+        val b = fortressBattle ?: return
+        if (b.turnPhase != BattleTurnPhase.PLAYER_INPUT) return
+        val actor = crew.getOrNull(b.activeCrewIndex) ?: return
+        if (!actor.isAlive) return
+
+        // Ensure valid living target
+        if (b.enemies.getOrNull(b.selectedTargetIndex)?.isAlive != true) {
+            val firstAlive = b.enemies.indexOfFirst { it.isAlive }
+            if (firstAlive >= 0) b.selectedTargetIndex = firstAlive
+        }
+        val target = b.enemies.getOrNull(b.selectedTargetIndex) ?: return
+        val (ax, az) = crewBattlePos(b.activeCrewIndex, crew.size)
+
+        when (action) {
+            TurnAction.ATTACK -> {
+                val rawDmg = (actor.atk - target.def / 2 + rng.nextInt(-2, 4)).coerceAtLeast(8)
+                target.hp = (target.hp - rawDmg).coerceAtLeast(0)
+                target.hitFlash = 1f
+                actor.energy = (actor.energy + 1).coerceAtMost(actor.maxEnergy)
+                actor.animProgress = 1f
+                val (tx, tz) = enemyBattlePos(b.selectedTargetIndex, b.enemies.size)
+                b.fxList.add(BattleProjectileFx(ax, 1.4f, az, tx, 1.4f, tz, 0f, Vec3(1.0f, 0.88f, 0.35f), 0.42f))
+                spawnExplosion(tx, 1.4f, tz, 8)
+                b.combatLog = "${actor.name} atacou ${target.name} (-$rawDmg HP)!"
+                sound?.playSwordSlash()
+            }
+
+            TurnAction.SPECIAL -> {
+                if (actor.energy < 2) {
+                    b.combatLog = "${actor.name} precisa de 2⚡ para ${actor.role.specialNamePt}!"
+                    return
+                }
+                actor.energy -= 2
+                actor.animProgress = 1f
+                when (actor.role) {
+                    CrewRole.CAPTAIN -> {
+                        val dmg = ((actor.atk * 1.75f).roundToInt() - target.def / 3).coerceAtLeast(18)
+                        target.hp = (target.hp - dmg).coerceAtLeast(0)
+                        target.hitFlash = 1f
+                        val (tx, tz) = enemyBattlePos(b.selectedTargetIndex, b.enemies.size)
+                        b.fxList.add(BattleProjectileFx(ax, 1.5f, az, tx, 1.5f, tz, 0f, Vec3(1.0f, 0.65f, 0.15f), 0.65f))
+                        spawnExplosion(tx, 1.5f, tz, 14)
+                        b.combatLog = "${actor.name} usou ${actor.role.specialNamePt} em ${target.name} (-$dmg HP)!"
+                        sound?.playCannon()
+                    }
+                    CrewRole.SWASHBUCKLER -> {
+                        val hit1 = (actor.atk - target.def / 3).coerceAtLeast(10)
+                        val hit2 = (actor.atk - target.def / 3 + 2).coerceAtLeast(10)
+                        val total = hit1 + hit2
+                        target.hp = (target.hp - total).coerceAtLeast(0)
+                        target.hitFlash = 1f
+                        val (tx, tz) = enemyBattlePos(b.selectedTargetIndex, b.enemies.size)
+                        b.fxList.add(BattleProjectileFx(ax, 1.5f, az, tx, 1.5f, tz, 0f, Vec3(0.95f, 0.98f, 1.0f), 0.55f))
+                        spawnExplosion(tx, 1.5f, tz, 12)
+                        b.combatLog = "${actor.name} desferiu Golpe Duplo (-$hit1 -$hit2 HP)!"
+                        sound?.playSwordSlash()
+                    }
+                    CrewRole.GUNNER, CrewRole.PYRO -> {
+                        var totalHits = 0
+                        val col = if (actor.role == CrewRole.PYRO) Vec3(1.0f, 0.42f, 0.10f) else Vec3(1.0f, 0.72f, 0.20f)
+                        for ((ei, e) in b.enemies.withIndex()) {
+                            if (!e.isAlive) continue
+                            val dmg = ((actor.atk * 0.95f).roundToInt() - e.def / 3).coerceAtLeast(10)
+                            e.hp = (e.hp - dmg).coerceAtLeast(0)
+                            e.hitFlash = 1f
+                            totalHits++
+                            val (tx, tz) = enemyBattlePos(ei, b.enemies.size)
+                            b.fxList.add(BattleProjectileFx(ax, 1.5f, az, tx, 1.5f, tz, 0f, col, 0.58f))
+                            spawnExplosion(tx, 1.4f, tz, 10)
+                        }
+                        b.combatLog = "${actor.name} usou ${actor.role.specialNamePt} ($totalHits alvos)!"
+                        if (actor.role == CrewRole.PYRO) sound?.playFlame() else sound?.playExplosion()
+                    }
+                    CrewRole.SURGEON -> {
+                        for ((ci, member) in crew.withIndex()) {
+                            if (!member.isAlive) continue
+                            val heal = (member.maxHp * 0.35f).roundToInt().coerceAtLeast(18)
+                            member.hp = (member.hp + heal).coerceAtMost(member.maxHp)
+                            val (cx, cz) = crewBattlePos(ci, crew.size)
+                            spawnParticle(cx, 2.0f, cz, 0f, 3.2f, 0f, 0.55f, Vec3(0.32f, 0.95f, 0.45f), 0.65f, gravity = 0f)
+                        }
+                        b.combatLog = "${actor.name} curou toda a tripulação (+35% HP)!"
+                        sound?.playHeal()
+                    }
+                    CrewRole.BRUISER -> {
+                        val dmg = ((actor.atk * 1.35f).roundToInt() - target.def / 3).coerceAtLeast(15)
+                        target.hp = (target.hp - dmg).coerceAtLeast(0)
+                        target.hitFlash = 1f
+                        target.stunnedTurns = 1
+                        val (tx, tz) = enemyBattlePos(b.selectedTargetIndex, b.enemies.size)
+                        b.fxList.add(BattleProjectileFx(ax, 1.4f, az, tx, 1.4f, tz, 0f, Vec3(0.85f, 0.85f, 1.0f), 0.65f))
+                        spawnExplosion(tx, 1.4f, tz, 12)
+                        b.combatLog = "${actor.name} esmagou e atordoou ${target.name} (-$dmg HP)!"
+                        sound?.playExplosion()
+                    }
+                }
+            }
+
+            TurnAction.DEFEND -> {
+                actor.guarding = true
+                actor.energy = (actor.energy + 1).coerceAtMost(actor.maxEnergy)
+                val heal = (actor.maxHp * 0.12f).roundToInt().coerceAtLeast(8)
+                actor.hp = (actor.hp + heal).coerceAtMost(actor.maxHp)
+                spawnParticle(ax, 1.9f, az, 0f, 2.5f, 0f, 0.48f, Vec3(0.35f, 0.85f, 1.0f), 0.5f, gravity = 0f)
+                b.combatLog = "${actor.name} defendeu-se (+$heal HP, +1⚡)!"
+                sound?.playHeal()
+            }
+        }
+
+        actor.actedThisTurn = true
+        if (b.enemies.none { it.isAlive }) {
+            val bonusGold = ((180 + b.levelIndex * 75) * player.rewardMult).toInt()
+            player.gold += bonusGold
+            score += 500 * b.levelIndex
+            b.turnPhase = BattleTurnPhase.VICTORY_DELAY
+            b.phaseTimer = 1.35f
+            b.combatLog = "FORTALEZA CONQUISTADA! +$bonusGold OURO!"
+            sound?.playPickup()
+        } else {
+            b.turnPhase = BattleTurnPhase.ANIMATING_PLAYER
+            b.phaseTimer = 0.55f
+        }
+    }
+
+    private fun updateFortressBattle(dt: Float) {
+        val b = fortressBattle ?: return
+
+        for (c in crew) {
+            if (c.animProgress > 0f) c.animProgress = (c.animProgress - dt * 2.8f).coerceAtLeast(0f)
+            if (c.hitFlash > 0f) c.hitFlash = (c.hitFlash - dt * 3.5f).coerceAtLeast(0f)
+        }
+        for (e in b.enemies) {
+            if (e.animProgress > 0f) e.animProgress = (e.animProgress - dt * 2.8f).coerceAtLeast(0f)
+            if (e.hitFlash > 0f) e.hitFlash = (e.hitFlash - dt * 3.5f).coerceAtLeast(0f)
+        }
+
+        val fxIter = b.fxList.iterator()
+        while (fxIter.hasNext()) {
+            val fx = fxIter.next()
+            fx.progress += dt * 2.6f
+            if (fx.progress >= 1f) fxIter.remove()
+        }
+
+        when (b.turnPhase) {
+            BattleTurnPhase.PLAYER_INPUT -> Unit
+
+            BattleTurnPhase.ANIMATING_PLAYER -> {
+                b.phaseTimer -= dt
+                if (b.phaseTimer <= 0f) {
+                    val nextCrewIdx = crew.indexOfFirst { it.isAlive && !it.actedThisTurn }
+                    if (nextCrewIdx >= 0) {
+                        b.activeCrewIndex = nextCrewIdx
+                        if (b.enemies.getOrNull(b.selectedTargetIndex)?.isAlive != true) {
+                            b.selectedTargetIndex = b.enemies.indexOfFirst { it.isAlive }.coerceAtLeast(0)
+                        }
+                        b.turnPhase = BattleTurnPhase.PLAYER_INPUT
+                        b.combatLog = "VEZ DE ${crew[nextCrewIdx].name.uppercase()}."
+                    } else {
+                        val firstEnemy = b.enemies.indexOfFirst { it.isAlive }
+                        if (firstEnemy >= 0) {
+                            b.activeEnemyIndex = firstEnemy
+                            b.turnPhase = BattleTurnPhase.ENEMY_TURN
+                            b.phaseTimer = 0.45f
+                        }
+                    }
+                }
+            }
+
+            BattleTurnPhase.ENEMY_TURN -> {
+                b.phaseTimer -= dt
+                if (b.phaseTimer > 0f) return
+
+                while (b.activeEnemyIndex < b.enemies.size && !b.enemies[b.activeEnemyIndex].isAlive) {
+                    b.activeEnemyIndex++
+                }
+                if (b.activeEnemyIndex >= b.enemies.size) {
+                    // Start next player turn!
+                    for (c in crew) {
+                        c.actedThisTurn = false
+                        c.guarding = false
+                    }
+                    b.turnNumber++
+                    val firstAlive = crew.indexOfFirst { it.isAlive }.coerceAtLeast(0)
+                    b.activeCrewIndex = firstAlive
+                    b.turnPhase = BattleTurnPhase.PLAYER_INPUT
+                    b.combatLog = "TURNO ${b.turnNumber}: VEZ DE ${crew[firstAlive].name.uppercase()}!"
+                    return
+                }
+
+                val enemy = b.enemies[b.activeEnemyIndex]
+                b.activeEnemyIndex++
+                if (enemy.stunnedTurns > 0) {
+                    enemy.stunnedTurns--
+                    b.combatLog = "${enemy.name} está atordoado!"
+                    b.phaseTimer = 0.50f
+                } else {
+                    val livingCrewIdx = crew.indices.filter { crew[it].isAlive }
+                    if (livingCrewIdx.isNotEmpty()) {
+                        val victimIdx = livingCrewIdx[rng.nextInt(livingCrewIdx.size)]
+                        val victim = crew[victimIdx]
+                        var dmg = (enemy.atk - victim.def / 2 + rng.nextInt(-2, 3)).coerceAtLeast(6)
+                        if (victim.guarding) dmg = (dmg * 0.5f).roundToInt().coerceAtLeast(3)
+                        victim.hp = (victim.hp - dmg).coerceAtLeast(0)
+                        victim.hitFlash = 1f
+                        enemy.animProgress = 1f
+                        val (ex, ez) = enemyBattlePos(b.activeEnemyIndex - 1, b.enemies.size)
+                        val (vx, vz) = crewBattlePos(victimIdx, crew.size)
+                        b.fxList.add(BattleProjectileFx(ex, 1.4f, ez, vx, 1.4f, vz, 0f, Vec3(1.0f, 0.25f, 0.22f), 0.46f))
+                        spawnExplosion(vx, 1.4f, vz, 7)
+                        b.combatLog = "${enemy.name} atingiu ${victim.name} (-$dmg HP)!"
+                        sound?.playCannon()
+                        b.phaseTimer = 0.58f
+
+                        if (crew.none { it.isAlive }) {
+                            b.turnPhase = BattleTurnPhase.DEFEAT_DELAY
+                            b.phaseTimer = 1.25f
+                            b.combatLog = "TODA A TRIPULAÇÃO CAIU EM COMBATE!"
+                        }
+                    }
+                }
+            }
+
+            BattleTurnPhase.VICTORY_DELAY -> {
+                b.phaseTimer -= dt
+                if (b.phaseTimer <= 0f) {
+                    fortressBattle = null
+                    if (levelIndex < LevelGenerator.TOTAL_LEVELS) {
+                        openPortUpgrades()
+                    } else {
+                        phase = GamePhase.VICTORY
+                    }
+                }
+            }
+
+            BattleTurnPhase.DEFEAT_DELAY -> {
+                b.phaseTimer -= dt
+                if (b.phaseTimer <= 0f) {
+                    fortressBattle = null
+                    phase = GamePhase.GAME_OVER
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // POST-LEVEL PORT: RECRUIT CREW & UPGRADE SHIP
+    // =========================================================================
+
+    fun openPortUpgrades() {
+        for (c in crew) {
+            c.hp = c.maxHp
+            c.energy = 1
+            c.guarding = false
+            c.actedThisTurn = false
+        }
+        player.hp = player.maxHp
+        portState = CrewFactory.createPortState(levelIndex, crew, player)
+        phase = GamePhase.PORT_UPGRADE
+        showBanner("⚓ PORTO SEGURO — RECRUTA E MELHORA O BARCO!", 2.4f)
+    }
+
+    fun buyRecruit(index: Int): Boolean {
+        if (phase != GamePhase.PORT_UPGRADE) return false
+        val port = portState ?: return false
+        val offer = port.recruits.getOrNull(index) ?: return false
+        if (offer.purchased) return false
+        if (crew.size >= CrewFactory.MAX_CREW_SIZE) {
+            showBanner("TRIPULAÇÃO COMPLETA (${CrewFactory.MAX_CREW_SIZE}/${CrewFactory.MAX_CREW_SIZE})!", 1.4f)
+            return false
+        }
+        if (player.gold < offer.cost) {
+            showBanner("OURO INSUFICIENTE (${offer.cost} OURO)!", 1.3f)
+            return false
+        }
+        player.gold -= offer.cost
+        offer.purchased = true
+        crew.add(
+            CrewMember(
+                id = nextDynamicId++,
+                name = offer.name,
+                role = offer.role,
+                maxHp = offer.maxHp,
+                hp = offer.maxHp,
+                atk = offer.atk,
+                def = offer.def,
+                energy = 1
+            )
+        )
+        showBanner("${offer.name.uppercase()} JUNTOU-SE À TRIPULAÇÃO!", 1.6f)
+        sound?.playPickup()
+        return true
+    }
+
+    fun buyCrewTraining(): Boolean {
+        if (phase != GamePhase.PORT_UPGRADE) return false
+        val port = portState ?: return false
+        if (player.gold < port.crewTrainCost) {
+            showBanner("OURO INSUFICIENTE (${port.crewTrainCost} OURO)!", 1.3f)
+            return false
+        }
+        player.gold -= port.crewTrainCost
+        port.crewTrainCount++
+        port.crewTrainCost += 45
+        for (c in crew) {
+            c.maxHp += 15
+            c.hp = c.maxHp
+            c.atk += 4
+            c.def += 1
+        }
+        showBanner("TRIPULAÇÃO TREINADA! (+15 HP, +4 ATQ, +1 DEF)", 1.6f)
+        sound?.playHeal()
+        return true
+    }
+
+    fun buyShipUpgrade(index: Int): Boolean {
+        if (phase != GamePhase.PORT_UPGRADE) return false
+        val port = portState ?: return false
+        val offer = port.shipUpgrades.getOrNull(index) ?: return false
+        if (offer.purchased || player.rank(offer.skill) >= offer.skill.maxRank) return false
+        if (player.gold < offer.cost) {
+            showBanner("OURO INSUFICIENTE (${offer.cost} OURO)!", 1.3f)
+            return false
+        }
+        player.gold -= offer.cost
+        offer.purchased = true
+        applySkill(offer.skill)
+        showBanner("${offer.skill.labelPt} NV ${player.rank(offer.skill)}!", 1.5f)
+        sound?.playPickup()
+        return true
+    }
+
+    fun proceedFromPort() {
+        if (phase != GamePhase.PORT_UPGRADE) return
+        if (levelIndex < LevelGenerator.TOTAL_LEVELS) {
+            loadLevel(levelIndex + 1, resetScore = false, targetPhase = GamePhase.PLAYING)
+            showBanner("NÍVEL $levelIndex: $levelName", 2.5f)
+        } else {
+            phase = GamePhase.VICTORY
+        }
+    }
+
     private fun updateParticles(dt: Float) {
         val iter = particles.iterator()
         while (iter.hasNext()) {
@@ -1315,7 +1782,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
-    /** Grants gold and XP (scaled by the Scavenger skill) and queues level-ups. */
     fun awardKill(gold: Int, xp: Int) {
         val mult = player.rewardMult
         player.gold += (gold * mult).toInt()
@@ -1371,11 +1837,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         }
     }
 
-    /**
-     * Computes minimum push-out vector `(pushX, pushZ)` if circle `(cx, cz, radius)` overlaps
-     * an oriented rectangle centered at `(bx, bz)` with half-extents `(halfW, halfL)` rotated by `yaw`.
-     * Matches OpenGL `Matrix.rotateM(..., yaw * RAD_TO_DEG, 0, 1, 0)`.
-     */
     internal fun computeObbPush(
         cx: Float, cz: Float, radius: Float,
         bx: Float, bz: Float, halfW: Float, halfL: Float, yaw: Float
@@ -1384,7 +1845,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
         val s = sin(yaw)
         val dx = cx - bx
         val dz = cz - bz
-        // World -> local
         val lx = dx * c - dz * s
         val lz = dx * s + dz * c
 
@@ -1403,7 +1863,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
             localPushX = (diffX / d) * overlap
             localPushZ = (diffZ / d) * overlap
         } else {
-            // Circle center is inside box: push out along shallowest axis
             val penX = halfW - abs(lx) + radius
             val penZ = halfL - abs(lz) + radius
             if (penX < penZ) {
@@ -1414,7 +1873,6 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 localPushZ = if (lz >= 0f) penZ else -penZ
             }
         }
-        // Local -> world
         val wx = localPushX * c + localPushZ * s
         val wz = -localPushX * s + localPushZ * c
         return wx to wz
@@ -1426,9 +1884,21 @@ class GameWorld(private val sound: SoundEngine? = null) {
         z: Float,
         apply: (Float, Float, Boolean) -> Unit
     ) {
-        var nx = Math3D.clamp(x, -arenaHalfSize + radius, arenaHalfSize - radius)
-        var nz = Math3D.clamp(z, -arenaHalfSize + radius, arenaHalfSize - radius)
+        var nx = Math3D.clamp(x, -arenaHalfX + radius, arenaHalfX - radius)
+        var nz = Math3D.clamp(z, arenaMinZ + radius, arenaMaxZ - radius)
         var hit = (nx != x || nz != z)
+
+        // EndFortress solid stone citadel body (leaving the wooden dock apron clear to pull alongside!)
+        val fortPush = computeObbPush(
+            nx, nz, radius,
+            endFortress.x, endFortress.z + 2f,
+            endFortress.width * 0.5f, 6.5f, 0f
+        )
+        if (fortPush != null) {
+            nx += fortPush.first
+            nz += fortPush.second
+            hit = true
+        }
 
         // Islands
         for (isl in islands) {
@@ -1577,6 +2047,61 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
         val boss = enemies.firstOrNull { it.type == EnemyType.ADMIRAL_BOSS }
 
+        val battleSnap = fortressBattle?.let { b ->
+            BattleHudSnapshot(
+                fortressName = b.fortressName,
+                turnPhase = b.turnPhase,
+                turnNumber = b.turnNumber,
+                activeCrewIndex = b.activeCrewIndex,
+                selectedTargetIndex = b.selectedTargetIndex,
+                combatLog = b.combatLog,
+                crew = crew.mapIndexed { idx, c ->
+                    CrewHudInfo(
+                        id = c.id, name = c.name, role = c.role,
+                        hp = c.hp, maxHp = c.maxHp, atk = c.atk, def = c.def,
+                        energy = c.energy, maxEnergy = c.maxEnergy,
+                        guarding = c.guarding, acted = c.actedThisTurn,
+                        isActive = (b.turnPhase == BattleTurnPhase.PLAYER_INPUT && idx == b.activeCrewIndex)
+                    )
+                },
+                enemies = b.enemies.mapIndexed { idx, e ->
+                    EnemyHudInfo(
+                        id = e.id, name = e.name, archetype = e.archetype,
+                        hp = e.hp, maxHp = e.maxHp,
+                        stunned = e.stunnedTurns > 0,
+                        isSelected = (idx == b.selectedTargetIndex)
+                    )
+                }
+            )
+        }
+
+        val portSnap = portState?.let { p ->
+            PortHudSnapshot(
+                completedLevel = p.completedLevel,
+                nextLevel = (p.completedLevel + 1).coerceAtMost(LevelGenerator.TOTAL_LEVELS),
+                crewCount = crew.size,
+                crewMax = CrewFactory.MAX_CREW_SIZE,
+                crewTrainCost = p.crewTrainCost,
+                crewTrainCount = p.crewTrainCount,
+                recruits = p.recruits.map { r ->
+                    RecruitOfferHud(
+                        name = r.name, role = r.role,
+                        maxHp = r.maxHp, atk = r.atk, def = r.def,
+                        cost = r.cost, purchased = r.purchased
+                    )
+                },
+                shipUpgrades = p.shipUpgrades.map { u ->
+                    ShipUpgradeOfferHud(
+                        skill = u.skill,
+                        currentRank = player.rank(u.skill),
+                        maxRank = u.skill.maxRank,
+                        cost = u.cost,
+                        purchased = u.purchased
+                    )
+                }
+            )
+        }
+
         return HudSnapshot(
             phase = phase,
             levelIndex = levelIndex,
@@ -1605,6 +2130,17 @@ class GameWorld(private val sound: SoundEngine? = null) {
             playerZ = player.z,
             playerYaw = player.yaw,
             arenaHalfSize = arenaHalfSize,
+            arenaHalfX = arenaHalfX,
+            arenaMinZ = arenaMinZ,
+            arenaMaxZ = arenaMaxZ,
+            fortressX = endFortress.x,
+            fortressZ = endFortress.z,
+            fortressName = endFortress.name,
+            dockProgress = dockProgress,
+            crewCount = crew.size,
+            crewMax = CrewFactory.MAX_CREW_SIZE,
+            battle = battleSnap,
+            port = portSnap,
             blips = blips,
             minimapBoxes = boxes,
             statusBanner = statusBanner,

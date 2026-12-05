@@ -7,10 +7,13 @@ data class LevelSpec(
     val name: String,
     val biome: Biome,
     val missionType: MissionType,
-    val missionTarget: Int, // treasures count, forts count, survival seconds, or boss count
-    val arenaHalfSize: Float,
+    val missionTarget: Int,
+    val arenaHalfX: Float,
+    val arenaMinZ: Float,
+    val arenaMaxZ: Float,
     val playerStartX: Float,
     val playerStartZ: Float,
+    val endFortress: EndFortress,
     val islands: List<Island>,
     val walls: List<SeaWall>,
     val arches: List<SeaArch>,
@@ -22,7 +25,9 @@ data class LevelSpec(
     val enemies: List<EnemyShip>,
     val monsters: List<SeaMonster>,
     val pickups: List<Pickup>
-)
+) {
+    val arenaHalfSize: Float get() = arenaMaxZ * 0.5f
+}
 
 object LevelGenerator {
     const val TOTAL_LEVELS = 4
@@ -37,158 +42,165 @@ object LevelGenerator {
     }
 
     /**
-     * Builds an organic ring of sculpted cliffs / volcanic dikes / glacial ridges
-     * framing the outer boundary so the map feels like a real cove, caldera, or fjord
-     * rather than an invisible square in empty water.
+     * Builds sculpted East/West coastal walls along a 1942-style vertical rectangle
+     * from [minZ] to [maxZ], plus southern start headland and northern wing walls
+     * flanking the EndFortress at [fortressZ].
      */
-    private fun buildPerimeterCoastline(
-        half: Float,
+    private fun buildCorridorCoastlines(
+        halfX: Float,
+        minZ: Float,
+        maxZ: Float,
+        fortressZ: Float,
+        fortressHalfW: Float,
         style: WallStyle,
         cliffHeight: Float
     ): List<SeaWall> {
         val walls = ArrayList<SeaWall>()
-        val edge = half - 2.0f
-        val segCount = 5
-        val span = (half * 2f) / segCount
-        val segHalf = span * 0.56f
+        val length = maxZ - minZ
+        val segCount = 9
+        val segSpan = length / segCount
+        val segHalfL = segSpan * 0.56f
 
         for (i in 0 until segCount) {
-            val offset = -half + span * (i + 0.5f)
+            val z = minZ + segSpan * (i + 0.5f)
             val wobble = if (i % 2 == 0) 0.08f else -0.08f
-            val inset = if (i == 1 || i == 3) 4.2f else 1.0f
-            // North & South coastlines
-            walls.add(SeaWall(offset, edge - inset, segHalf, 5.5f, yaw = wobble, height = cliffHeight, style = style))
-            walls.add(SeaWall(offset, -edge + inset, segHalf, 5.5f, yaw = -wobble, height = cliffHeight, style = style))
-            // East & West coastlines
-            walls.add(SeaWall(edge - inset, offset, 5.5f, segHalf, yaw = -wobble, height = cliffHeight, style = style))
-            walls.add(SeaWall(-edge + inset, offset, 5.5f, segHalf, yaw = wobble, height = cliffHeight, style = style))
+            val insetL = when (i % 3) {
+                0 -> 1.2f
+                1 -> 4.2f
+                else -> 2.4f
+            }
+            val insetR = when ((i + 1) % 3) {
+                0 -> 1.4f
+                1 -> 4.4f
+                else -> 2.2f
+            }
+            // West (+X) & East (-X) corridor walls
+            walls.add(SeaWall(-halfX + insetL, z, 4.5f, segHalfL, yaw = wobble, height = cliffHeight, style = style))
+            walls.add(SeaWall(halfX - insetR, z, 4.5f, segHalfL, yaw = -wobble, height = cliffHeight, style = style))
         }
 
-        // Angled corner headlands to round off the square corners organically
-        val corner = half - 14f
-        val diag = (PI * 0.25).toFloat()
-        walls.add(SeaWall(-corner, -corner, 16f, 6.5f, yaw = -diag, height = cliffHeight * 1.15f, style = style))
-        walls.add(SeaWall(corner, -corner, 16f, 6.5f, yaw = diag, height = cliffHeight * 1.15f, style = style))
-        walls.add(SeaWall(-corner, corner, 16f, 6.5f, yaw = diag, height = cliffHeight * 1.15f, style = style))
-        walls.add(SeaWall(corner, corner, 16f, 6.5f, yaw = -diag, height = cliffHeight * 1.15f, style = style))
+        // Southern harbor closure behind player spawn (z = minZ)
+        walls.add(SeaWall(-halfX * 0.5f, minZ + 1.5f, halfX * 0.55f, 4.2f, yaw = 0.04f, height = cliffHeight, style = style))
+        walls.add(SeaWall(halfX * 0.5f, minZ + 1.5f, halfX * 0.55f, 4.2f, yaw = -0.04f, height = cliffHeight, style = style))
+
+        // Northern wing seawalls framing the EndFortress flanks
+        val wingHalfW = ((halfX - fortressHalfW) * 0.55f).coerceAtLeast(6f)
+        val wingCenter = fortressHalfW + wingHalfW - 2f
+        walls.add(SeaWall(-wingCenter, fortressZ, wingHalfW, 5.2f, yaw = 0f, height = cliffHeight * 1.1f, style = WallStyle.STONE_FORT))
+        walls.add(SeaWall(wingCenter, fortressZ, wingHalfW, 5.2f, yaw = 0f, height = cliffHeight * 1.1f, style = WallStyle.STONE_FORT))
+
         return walls
     }
 
     /**
-     * Level 1: Tropical Harbor & Smuggler Coves — Treasure Hunt (collect 5 treasure chests)
+     * Level 1: Tropical Archipelago 1942 Corridor — Dock at Forte da Baía
      */
     private fun buildLevel1(): LevelSpec {
         var nextId = 1
-        val half = 110f
+        val halfX = 44f
+        val minZ = -24f
+        val maxZ = 310f
+        val fortressZ = 296f
+        val fortress = EndFortress(
+            name = "FORTE DA BAÍA",
+            x = 0f,
+            z = fortressZ,
+            dockX = 0f,
+            dockZ = 281f,
+            dockRadius = 11.5f,
+            width = 36f
+        )
 
-        val islands = emptyList<Island>()
+        val islands = listOf(
+            Island(-26f, 22f, 7.5f, 1.15f, 0),   // South harbor village headland
+            Island(28f, 34f, 8.0f, 1.25f, 1),    // East lighthouse rock
+            Island(-24f, 88f, 7.5f, 1.15f, 2),   // Mid-south smuggler bluff
+            Island(24f, 146f, 8.0f, 1.20f, 0),   // Mid-channel eastern village isle
+            Island(-26f, 198f, 7.5f, 1.15f, 1),  // North ruins outcrop
+            Island(-26f, 252f, 7.0f, 1.20f, 2),  // West fortress guard isle
+            Island(26f, 252f, 7.0f, 1.20f, 0)    // East fortress guard isle
+        )
 
         val walls = ArrayList<SeaWall>().apply {
-            addAll(buildPerimeterCoastline(half, WallStyle.CLIFF_RIDGE, 7.2f))
-            // Grand South Harbor breakwaters framing the player's starting bay (center lane X=0 stays wide open!)
-            add(SeaWall(-30f, -56f, 14f, 2.8f, yaw = 0.14f, height = 4.2f, style = WallStyle.STONE_FORT))
-            add(SeaWall(30f, -56f, 14f, 2.8f, yaw = -0.14f, height = 4.2f, style = WallStyle.STONE_FORT))
-            // Wooden harbor piers & docks jutting into the starting cove
-            add(SeaWall(-22f, -72f, 2.8f, 11f, yaw = 0.08f, height = 2.0f, style = WallStyle.WOOD_PIER))
-            add(SeaWall(22f, -72f, 2.8f, 11f, yaw = -0.08f, height = 2.0f, style = WallStyle.WOOD_PIER))
-            // Harbor dock beside eastern village
-            add(SeaWall(58f, 10f, 8.5f, 2.4f, yaw = 0f, height = 2.0f, style = WallStyle.WOOD_PIER))
-            // Stone seawall arms framing the northern bridge channel
-            add(SeaWall(-29f, 36f, 12f, 3.0f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
-            add(SeaWall(29f, 36f, 12f, 3.0f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
-            // Smuggler cove cliff wall creating a secret west inlet
-            add(SeaWall(-74f, 44f, 12f, 3.8f, yaw = 0.25f, height = 6.2f, style = WallStyle.CLIFF_RIDGE))
-            // Labyrinth interior seawalls & fortress corridors
-            add(SeaWall(-45f, -36f, 12f, 4.6f, yaw = 0f, height = 5.4f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(48f, -34f, 11f, 3.8f, yaw = 0.1f, height = 5.6f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(0f, 6f, 8.5f, 3.5f, yaw = 0f, height = 5.2f, style = WallStyle.STONE_FORT))
-            add(SeaWall(46f, 42f, 11f, 3.8f, yaw = -0.1f, height = 5.6f, style = WallStyle.STONE_FORT))
-            add(SeaWall(-54f, 20f, 3.6f, 14f, yaw = 0f, height = 5.8f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(-16f, 70f, 12f, 3.6f, yaw = 0f, height = 5.6f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(72f, 10f, 3.6f, 14f, yaw = 0f, height = 5.6f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(0f, -14f, 16f, 3.2f, yaw = 0f, height = 5.0f, style = WallStyle.STONE_FORT))
+            addAll(buildCorridorCoastlines(halfX, minZ, maxZ, fortressZ, 17f, WallStyle.CLIFF_RIDGE, 7.2f))
+            // Harbor departure piers flanking spawn (0, 0) cleanly
+            add(SeaWall(-15f, 6f, 2.2f, 9.5f, yaw = 0.04f, height = 2.0f, style = WallStyle.WOOD_PIER))
+            add(SeaWall(15f, 6f, 2.2f, 9.5f, yaw = -0.04f, height = 2.0f, style = WallStyle.WOOD_PIER))
+            // Stone seawall arms framing the two navigable bridges at z=120 and z=224
+            add(SeaWall(-26f, 120f, 10.5f, 2.8f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
+            add(SeaWall(26f, 120f, 10.5f, 2.8f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
+            add(SeaWall(-26f, 224f, 10.5f, 2.8f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
+            add(SeaWall(26f, 224f, 10.5f, 2.8f, yaw = 0f, height = 4.6f, style = WallStyle.STONE_FORT))
         }
 
-        // Navigable stone bridges & sea arches ships sail right underneath!
         val arches = listOf(
-            SeaArch(0f, 36f, yaw = 0f, spanHalf = 14.5f, style = ArchStyle.STONE_BRIDGE),
-            SeaArch(50f, -10f, yaw = (PI * 0.5).toFloat(), spanHalf = 13.5f, style = ArchStyle.STONE_BRIDGE)
+            SeaArch(0f, 120f, yaw = 0f, spanHalf = 14.5f, style = ArchStyle.STONE_BRIDGE),
+            SeaArch(0f, 224f, yaw = 0f, spanHalf = 14.5f, style = ArchStyle.STONE_BRIDGE)
         )
 
         val landmarks = listOf(
-            // Tall striped lighthouse on the eastern harbor seawall
-            Landmark(48f, -34f, y = 5.1f, yaw = 0f, scale = 1.05f, type = LandmarkType.LIGHTHOUSE),
-            // Pirate harbor villages on labyrinth bastions
-            Landmark(-50f, -36f, y = 4.9f, yaw = 0.6f, scale = 1.05f, type = LandmarkType.HARBOR_VILLAGE),
-            Landmark(72f, 16f, y = 5.1f, yaw = -1.2f, scale = 0.95f, type = LandmarkType.HARBOR_VILLAGE),
-            // Ancient mossy ruins overlooking the northern lagoon wall
-            Landmark(-16f, 70f, y = 5.1f, yaw = 0.3f, scale = 1.0f, type = LandmarkType.RUIN_TEMPLE),
-            // Half-sunken galleon shipwrecks in shallow water
-            Landmark(68f, -30f, y = 0f, yaw = 0.7f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
-            Landmark(-68f, -26f, y = 0f, yaw = -0.9f, scale = 1.05f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
-            // Channel navigation buoys guiding out of the harbor
-            Landmark(-12f, -52f, type = LandmarkType.BUOY),
-            Landmark(12f, -52f, type = LandmarkType.BUOY),
-            Landmark(-12f, -22f, type = LandmarkType.BUOY),
-            Landmark(12f, -22f, type = LandmarkType.BUOY)
+            Landmark(28f, 34f, y = 2.5f, yaw = 0f, scale = 1.05f, type = LandmarkType.LIGHTHOUSE),
+            Landmark(-26f, 22f, y = 2.3f, yaw = 0.5f, scale = 1.0f, type = LandmarkType.HARBOR_VILLAGE),
+            Landmark(24f, 146f, y = 2.3f, yaw = -0.9f, scale = 0.95f, type = LandmarkType.HARBOR_VILLAGE),
+            Landmark(-26f, 198f, y = 2.2f, yaw = 0.2f, scale = 1.0f, type = LandmarkType.RUIN_TEMPLE),
+            Landmark(-30f, 58f, y = 0f, yaw = 0.7f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(31f, 182f, y = 0f, yaw = -0.8f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(-9f, 20f, type = LandmarkType.BUOY),
+            Landmark(9f, 20f, type = LandmarkType.BUOY),
+            Landmark(-9f, 274f, type = LandmarkType.BUOY),
+            Landmark(9f, 274f, type = LandmarkType.BUOY)
         )
 
         val barricades = listOf(
-            // Wooden sea-barricade guarding the Western Smuggler's Treasure Cove
-            Barricade(nextId++, -52f, 52f, yaw = 0.55f, halfW = 7.5f, hp = 50f, maxHp = 50f),
-            // Wooden barricade across the Southeast cove channel
-            Barricade(nextId++, 56f, -48f, yaw = -0.45f, halfW = 7.0f, hp = 50f, maxHp = 50f)
+            Barricade(nextId++, 0f, 70f, yaw = 0f, halfW = 7.5f, hp = 50f, maxHp = 50f),
+            Barricade(nextId++, -14f, 174f, yaw = 0.3f, halfW = 7.0f, hp = 50f, maxHp = 50f)
         )
 
         val powderKegs = listOf(
-            // Cluster right in front of the West Barricade (shoot to blast it open!)
-            PowderKeg(nextId++, -48f, 47f),
-            PowderKeg(nextId++, -53f, 46f),
-            // Cluster near Southeast barricade
-            PowderKeg(nextId++, 52f, -44f),
-            PowderKeg(nextId++, 57f, -43f),
-            // Tactical explosive barrels near Central Fort & Northern Bridge
-            PowderKeg(nextId++, -14f, 8f),
-            PowderKeg(nextId++, 14f, 8f),
-            PowderKeg(nextId++, 6f, 28f),
-            PowderKeg(nextId++, -6f, 28f)
+            PowderKeg(nextId++, -4f, 65f),
+            PowderKeg(nextId++, 4f, 65f),
+            PowderKeg(nextId++, -14f, 168f),
+            PowderKeg(nextId++, -9f, 168f),
+            PowderKeg(nextId++, 10f, 108f),
+            PowderKeg(nextId++, -10f, 210f),
+            PowderKeg(nextId++, -14f, 248f),
+            PowderKeg(nextId++, 14f, 248f)
         )
 
         val whirlpools = listOf(
-            Whirlpool(-32f, 12f, outerRadius = 13.5f, coreRadius = 2.8f, pullStrength = 7.5f)
+            Whirlpool(14f, 168f, outerRadius = 12.5f, coreRadius = 2.6f, pullStrength = 7.5f)
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -40f, -36f, 4.9f),
-            CoastalTower(nextId++, 46f, 42f, 5.1f),
-            CoastalTower(nextId++, 0f, 6f, 4.7f)
+            CoastalTower(nextId++, -24f, 88f, 1.8f),
+            CoastalTower(nextId++, -26f, 252f, 2.0f),
+            CoastalTower(nextId++, 26f, 252f, 2.0f)
         )
 
         val enemies = listOf(
-            EnemyShip(nextId++, EnemyType.SLOOP, -24f, 22f, 3.1f, hp = 48f, maxHp = 48f),
-            EnemyShip(nextId++, EnemyType.SLOOP, 28f, 20f, 2.5f, hp = 48f, maxHp = 48f),
-            EnemyShip(nextId++, EnemyType.FIRESHIP, -55f, -4f, 1.5f, hp = 32f, maxHp = 32f),
-            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, 30f, -18f, -2.0f, hp = 78f, maxHp = 78f),
-            EnemyShip(nextId++, EnemyType.GALLEON, 4f, 58f, 3.14f, hp = 115f, maxHp = 115f)
+            EnemyShip(nextId++, EnemyType.SLOOP, -14f, 46f, 3.14f, hp = 48f, maxHp = 48f),
+            EnemyShip(nextId++, EnemyType.SLOOP, 16f, 52f, 3.14f, hp = 48f, maxHp = 48f),
+            EnemyShip(nextId++, EnemyType.FIRESHIP, 0f, 100f, 3.14f, hp = 32f, maxHp = 32f),
+            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -12f, 146f, 3.14f, hp = 75f, maxHp = 75f),
+            EnemyShip(nextId++, EnemyType.SLOOP, 16f, 195f, 3.14f, hp = 50f, maxHp = 50f),
+            EnemyShip(nextId++, EnemyType.GALLEON, 0f, 256f, 3.14f, hp = 115f, maxHp = 115f)
         )
 
         val monsters = listOf(
-            SeaMonster(nextId++, MonsterType.SEA_SERPENT, 66f, -14f, -1.5f, hp = 100f, maxHp = 100f)
+            SeaMonster(nextId++, MonsterType.SEA_SERPENT, 8f, 186f, 3.14f, hp = 95f, maxHp = 95f)
         )
 
         val pickups = listOf(
-            // 5 Mission Treasure Chests tucked into harbors, behind barricades, and beyond the stone bridge
-            Pickup(-66f, -58f, PickupType.TREASURE),
-            Pickup(72f, -58f, PickupType.TREASURE),
-            Pickup(-68f, 64f, PickupType.TREASURE),
-            Pickup(68f, 62f, PickupType.TREASURE),
-            Pickup(4f, 82f, PickupType.TREASURE),
-            // Supplies along the main channels
-            Pickup(0f, -34f, PickupType.FLAME_AMMO),
-            Pickup(-22f, -12f, PickupType.MINE_AMMO),
-            Pickup(22f, -12f, PickupType.LIGHTNING_AMMO),
-            Pickup(-34f, 20f, PickupType.REPAIR),
-            Pickup(36f, 22f, PickupType.REPAIR)
+            Pickup(-18f, 58f, PickupType.TREASURE),
+            Pickup(18f, 98f, PickupType.TREASURE),
+            Pickup(-22f, 178f, PickupType.TREASURE),
+            Pickup(20f, 210f, PickupType.TREASURE),
+            Pickup(0f, 266f, PickupType.TREASURE),
+            Pickup(0f, 26f, PickupType.FLAME_AMMO),
+            Pickup(-12f, 134f, PickupType.MINE_AMMO),
+            Pickup(12f, 134f, PickupType.LIGHTNING_AMMO),
+            Pickup(-14f, 200f, PickupType.REPAIR),
+            Pickup(14f, 240f, PickupType.REPAIR)
         )
 
         return LevelSpec(
@@ -197,9 +209,12 @@ object LevelGenerator {
             biome = Biome.TROPICAL,
             missionType = MissionType.TREASURE_HUNT,
             missionTarget = 5,
-            arenaHalfSize = half,
+            arenaHalfX = halfX,
+            arenaMinZ = minZ,
+            arenaMaxZ = maxZ,
             playerStartX = 0f,
-            playerStartZ = -68f,
+            playerStartZ = 0f,
+            endFortress = fortress,
             islands = islands,
             walls = walls,
             arches = arches,
@@ -215,103 +230,107 @@ object LevelGenerator {
     }
 
     /**
-     * Level 2: Storm Strait & Shipwreck Graveyard (Night) — Survive continuous waves for 75s
+     * Level 2: Storm Strait 1942 Corridor (Night) — Dock at Bastião da Tempestade
      */
     private fun buildLevel2(): LevelSpec {
         var nextId = 100
-        val half = 115f
+        val halfX = 46f
+        val minZ = -24f
+        val maxZ = 340f
+        val fortressZ = 326f
+        val fortress = EndFortress(
+            name = "BASTIÃO DA TEMPESTADE",
+            x = 0f,
+            z = fortressZ,
+            dockX = 0f,
+            dockZ = 311f,
+            dockRadius = 11.5f,
+            width = 36f
+        )
 
-        val islands = emptyList<Island>()
+        val islands = listOf(
+            Island(-28f, 36f, 8.0f, 1.35f, 1),
+            Island(28f, 76f, 8.5f, 1.35f, 2),
+            Island(-26f, 152f, 8.5f, 1.40f, 0),
+            Island(26f, 198f, 8.5f, 1.40f, 1),
+            Island(-28f, 272f, 7.5f, 1.30f, 2),
+            Island(28f, 272f, 7.5f, 1.30f, 0)
+        )
 
         val walls = ArrayList<SeaWall>().apply {
-            addAll(buildPerimeterCoastline(half, WallStyle.CLIFF_RIDGE, 8.8f))
-            // Jagged storm gorge cliffs creating a dramatic labyrinth strait
-            add(SeaWall(-26f, -14f, 11f, 3.6f, yaw = 0.12f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(26f, -14f, 11f, 3.6f, yaw = -0.12f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(-28f, 44f, 11f, 3.4f, yaw = -0.15f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(28f, 44f, 11f, 3.4f, yaw = 0.15f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
-            // Broken stone jetty piers
-            add(SeaWall(-56f, -28f, 9.0f, 2.4f, yaw = 0f, height = 3.2f, style = WallStyle.STONE_FORT))
-            add(SeaWall(56f, -28f, 9.0f, 2.4f, yaw = 0f, height = 3.2f, style = WallStyle.STONE_FORT))
-            // Outer labyrinth storm walls
-            add(SeaWall(-44f, -24f, 10f, 3.6f, yaw = 0f, height = 6.2f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(44f, -24f, 10f, 3.6f, yaw = 0f, height = 6.2f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(-50f, 38f, 11f, 3.8f, yaw = -0.1f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(50f, 38f, 11f, 3.8f, yaw = 0.1f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(0f, 72f, 16f, 3.8f, yaw = 0f, height = 6.6f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(-78f, 6f, 3.8f, 18f, yaw = 0f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(78f, 6f, 3.8f, 18f, yaw = 0f, height = 6.4f, style = WallStyle.CLIFF_RIDGE))
-            add(SeaWall(0f, -74f, 16f, 3.8f, yaw = 0f, height = 6.0f, style = WallStyle.STONE_FORT))
+            addAll(buildCorridorCoastlines(halfX, minZ, maxZ, fortressZ, 17f, WallStyle.CLIFF_RIDGE, 8.5f))
+            add(SeaWall(-28f, 114f, 11f, 3.2f, yaw = 0.08f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(28f, 114f, 11f, 3.2f, yaw = -0.08f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(-28f, 236f, 11f, 3.2f, yaw = -0.08f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
+            add(SeaWall(28f, 236f, 11f, 3.2f, yaw = 0.08f, height = 6.5f, style = WallStyle.CLIFF_RIDGE))
         }
 
         val arches = listOf(
-            // Two towering natural rock sea-arches over the stormy central strait
-            SeaArch(0f, -14f, yaw = 0f, spanHalf = 14.0f, style = ArchStyle.ROCK_ARCH),
-            SeaArch(0f, 44f, yaw = 0f, spanHalf = 14.5f, style = ArchStyle.ROCK_ARCH)
+            SeaArch(0f, 114f, yaw = 0f, spanHalf = 14.5f, style = ArchStyle.ROCK_ARCH),
+            SeaArch(0f, 236f, yaw = 0f, spanHalf = 14.5f, style = ArchStyle.ROCK_ARCH)
         )
 
         val landmarks = listOf(
-            // Dual storm lighthouses sweeping golden beams through the night fog
-            Landmark(-49f, -24f, y = 5.6f, yaw = 0f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
-            Landmark(50f, 38f, y = 5.8f, yaw = 1.8f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
-            // Haunted ruins atop northern labyrinth wall
-            Landmark(0f, 72f, y = 6.0f, yaw = 0f, scale = 1.15f, type = LandmarkType.RUIN_TEMPLE),
-            // Shipwreck graveyard jutting from stormy waves
-            Landmark(-62f, -8f, y = 0f, yaw = 0.8f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
-            Landmark(62f, -10f, y = 0f, yaw = -1.1f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
-            Landmark(-22f, 68f, y = 0f, yaw = 2.2f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
-            // Storm channel buoys
-            Landmark(-13f, -28f, type = LandmarkType.BUOY),
-            Landmark(13f, -28f, type = LandmarkType.BUOY),
-            Landmark(-13f, 26f, type = LandmarkType.BUOY),
-            Landmark(13f, 26f, type = LandmarkType.BUOY)
+            Landmark(-28f, 36f, y = 2.7f, yaw = 0f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
+            Landmark(26f, 198f, y = 2.7f, yaw = 1.6f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
+            Landmark(-26f, 152f, y = 2.6f, yaw = 0f, scale = 1.1f, type = LandmarkType.RUIN_TEMPLE),
+            Landmark(29f, 44f, y = 0f, yaw = 0.8f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(-30f, 188f, y = 0f, yaw = -1.1f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(24f, 292f, y = 0f, yaw = 2.1f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(-10f, 22f, type = LandmarkType.BUOY),
+            Landmark(10f, 22f, type = LandmarkType.BUOY),
+            Landmark(-10f, 298f, type = LandmarkType.BUOY),
+            Landmark(10f, 298f, type = LandmarkType.BUOY)
         )
 
         val barricades = listOf(
-            Barricade(nextId++, -48f, 6f, yaw = (PI * 0.5).toFloat(), halfW = 7.0f, hp = 55f, maxHp = 55f),
-            Barricade(nextId++, 48f, 6f, yaw = (PI * 0.5).toFloat(), halfW = 7.0f, hp = 55f, maxHp = 55f)
+            Barricade(nextId++, -14f, 84f, yaw = 0.25f, halfW = 7.0f, hp = 55f, maxHp = 55f),
+            Barricade(nextId++, 14f, 214f, yaw = -0.25f, halfW = 7.0f, hp = 55f, maxHp = 55f)
         )
 
         val powderKegs = listOf(
-            // Explosive traps near strait arches & whirlpools to obliterate Fireship waves
-            PowderKeg(nextId++, -9f, -6f),
-            PowderKeg(nextId++, 9f, -6f),
-            PowderKeg(nextId++, -22f, 14f),
-            PowderKeg(nextId++, 22f, 14f),
-            PowderKeg(nextId++, -44f, 10f),
-            PowderKeg(nextId++, 44f, 10f),
-            PowderKeg(nextId++, -10f, 34f),
-            PowderKeg(nextId++, 10f, 34f)
+            PowderKeg(nextId++, -12f, 78f),
+            PowderKeg(nextId++, -17f, 78f),
+            PowderKeg(nextId++, 0f, 102f),
+            PowderKeg(nextId++, 12f, 166f),
+            PowderKeg(nextId++, -12f, 166f),
+            PowderKeg(nextId++, 14f, 208f),
+            PowderKeg(nextId++, -14f, 278f),
+            PowderKeg(nextId++, 14f, 278f)
         )
 
         val whirlpools = listOf(
-            Whirlpool(-32f, 12f, outerRadius = 15.5f, coreRadius = 3.2f, pullStrength = 9.5f),
-            Whirlpool(32f, 12f, outerRadius = 15.5f, coreRadius = 3.2f, pullStrength = 9.5f)
+            Whirlpool(-16f, 146f, outerRadius = 13.5f, coreRadius = 2.8f, pullStrength = 8.5f),
+            Whirlpool(16f, 258f, outerRadius = 13.5f, coreRadius = 2.8f, pullStrength = 8.5f)
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -39f, -24f, 5.6f),
-            CoastalTower(nextId++, 44f, -24f, 5.6f)
+            CoastalTower(nextId++, -28f, 36f, 2.0f),
+            CoastalTower(nextId++, 28f, 76f, 2.0f),
+            CoastalTower(nextId++, -28f, 272f, 2.2f),
+            CoastalTower(nextId++, 28f, 272f, 2.2f)
         )
 
         val enemies = listOf(
-            EnemyShip(nextId++, EnemyType.FIRESHIP, -36f, 26f, 1.4f, hp = 35f, maxHp = 35f),
-            EnemyShip(nextId++, EnemyType.FIRESHIP, 36f, 26f, -1.4f, hp = 35f, maxHp = 35f),
-            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -20f, 56f, 2.8f, hp = 85f, maxHp = 85f),
-            EnemyShip(nextId++, EnemyType.GALLEON, 20f, 56f, -2.8f, hp = 125f, maxHp = 125f)
+            EnemyShip(nextId++, EnemyType.FIRESHIP, -14f, 54f, 3.14f, hp = 35f, maxHp = 35f),
+            EnemyShip(nextId++, EnemyType.FIRESHIP, 14f, 64f, 3.14f, hp = 35f, maxHp = 35f),
+            EnemyShip(nextId++, EnemyType.SLOOP, 0f, 134f, 3.14f, hp = 52f, maxHp = 52f),
+            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -12f, 184f, 3.14f, hp = 85f, maxHp = 85f),
+            EnemyShip(nextId++, EnemyType.FIRESHIP, 16f, 224f, 3.14f, hp = 38f, maxHp = 38f),
+            EnemyShip(nextId++, EnemyType.GALLEON, 0f, 286f, 3.14f, hp = 128f, maxHp = 128f)
         )
 
         val monsters = listOf(
-            SeaMonster(nextId++, MonsterType.KRAKEN, 0f, 18f, 3.14f, hp = 165f, maxHp = 165f)
+            SeaMonster(nextId++, MonsterType.KRAKEN, 0f, 260f, 3.14f, hp = 165f, maxHp = 165f)
         )
 
         val pickups = listOf(
-            Pickup(0f, -28f, PickupType.FLAME_AMMO),
-            Pickup(-18f, -34f, PickupType.MINE_AMMO),
-            Pickup(18f, -34f, PickupType.LIGHTNING_AMMO),
-            Pickup(0f, 2f, PickupType.REPAIR),
-            Pickup(-64f, 8f, PickupType.REPAIR),
-            Pickup(64f, 8f, PickupType.TREASURE)
+            Pickup(0f, 28f, PickupType.FLAME_AMMO),
+            Pickup(-14f, 96f, PickupType.MINE_AMMO),
+            Pickup(14f, 132f, PickupType.LIGHTNING_AMMO),
+            Pickup(0f, 180f, PickupType.REPAIR),
+            Pickup(-18f, 228f, PickupType.TREASURE),
+            Pickup(18f, 286f, PickupType.REPAIR)
         )
 
         return LevelSpec(
@@ -320,9 +339,12 @@ object LevelGenerator {
             biome = Biome.STORM,
             missionType = MissionType.SURVIVE_WAVES,
             missionTarget = 75,
-            arenaHalfSize = half,
+            arenaHalfX = halfX,
+            arenaMinZ = minZ,
+            arenaMaxZ = maxZ,
             playerStartX = 0f,
-            playerStartZ = -42f,
+            playerStartZ = 0f,
+            endFortress = fortress,
             islands = islands,
             walls = walls,
             arches = arches,
@@ -338,108 +360,106 @@ object LevelGenerator {
     }
 
     /**
-     * Level 3: Volcanic Caldera & Iron Bastions (Sunset) — Destroy all 5 Coastal Fortresses
+     * Level 3: Volcanic Caldera 1942 Corridor (Sunset) — Dock at Cidadela de Magma
      */
     private fun buildLevel3(): LevelSpec {
         var nextId = 200
-        val half = 125f
+        val halfX = 48f
+        val minZ = -24f
+        val maxZ = 360f
+        val fortressZ = 346f
+        val fortress = EndFortress(
+            name = "CIDADELA DE MAGMA",
+            x = 0f,
+            z = fortressZ,
+            dockX = 0f,
+            dockZ = 331f,
+            dockRadius = 11.5f,
+            width = 36f
+        )
 
-        val islands = emptyList<Island>()
+        val islands = listOf(
+            Island(-30f, 44f, 8.5f, 1.40f, 0),
+            Island(30f, 84f, 9.0f, 1.45f, 1),
+            Island(-28f, 164f, 9.0f, 1.45f, 2),
+            Island(28f, 212f, 9.0f, 1.45f, 0),
+            Island(-28f, 292f, 8.5f, 1.40f, 1),
+            Island(28f, 292f, 8.5f, 1.40f, 2)
+        )
 
         val walls = ArrayList<SeaWall>().apply {
-            addAll(buildPerimeterCoastline(half, WallStyle.VOLCANIC_WALL, 9.2f))
-            // Central Citadel outer seawall bastions forming a dramatic fortified moat
-            add(SeaWall(-26f, -26f, 10f, 3.2f, yaw = 0.65f, height = 5.4f, style = WallStyle.STONE_FORT))
-            add(SeaWall(26f, -26f, 10f, 3.2f, yaw = -0.65f, height = 5.4f, style = WallStyle.STONE_FORT))
-            add(SeaWall(-26f, 26f, 10f, 3.2f, yaw = -0.65f, height = 5.4f, style = WallStyle.STONE_FORT))
-            add(SeaWall(26f, 26f, 10f, 3.2f, yaw = 0.65f, height = 5.4f, style = WallStyle.STONE_FORT))
-            // Fortified volcanic jetties flanking the outer corner fortresses
-            add(SeaWall(-42f, -44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
-            add(SeaWall(42f, -44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
-            add(SeaWall(-46f, 44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
-            add(SeaWall(46f, 44f, 7.5f, 2.6f, yaw = 0f, height = 4.5f, style = WallStyle.STONE_FORT))
-            // Volcanic canyon bastions & fortress walls
-            add(SeaWall(-56f, -44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
-            add(SeaWall(56f, -44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
-            add(SeaWall(-60f, 44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
-            add(SeaWall(60f, 44f, 8.5f, 4.2f, yaw = 0f, height = 6.2f, style = WallStyle.VOLCANIC_WALL))
-            add(SeaWall(0f, 0f, 10f, 5.0f, yaw = 0f, height = 6.8f, style = WallStyle.STONE_FORT))
-            add(SeaWall(-84f, 2f, 4.5f, 18f, yaw = 0f, height = 6.6f, style = WallStyle.VOLCANIC_WALL))
-            add(SeaWall(84f, 2f, 4.5f, 18f, yaw = 0f, height = 6.6f, style = WallStyle.VOLCANIC_WALL))
-            add(SeaWall(0f, 82f, 16f, 4.2f, yaw = 0f, height = 6.4f, style = WallStyle.VOLCANIC_WALL))
+            addAll(buildCorridorCoastlines(halfX, minZ, maxZ, fortressZ, 17f, WallStyle.VOLCANIC_WALL, 9.0f))
+            add(SeaWall(-29f, 125f, 11.5f, 3.2f, yaw = 0f, height = 5.4f, style = WallStyle.STONE_FORT))
+            add(SeaWall(29f, 125f, 11.5f, 3.2f, yaw = 0f, height = 5.4f, style = WallStyle.STONE_FORT))
+            add(SeaWall(-29f, 250f, 11.5f, 3.2f, yaw = 0f, height = 5.4f, style = WallStyle.STONE_FORT))
+            add(SeaWall(29f, 250f, 11.5f, 3.2f, yaw = 0f, height = 5.4f, style = WallStyle.STONE_FORT))
         }
 
         val arches = listOf(
-            // Iron fortress bridges spanning the north & south approaches to the central citadel
-            SeaArch(0f, -34f, yaw = 0f, spanHalf = 15.0f, style = ArchStyle.IRON_BRIDGE),
-            SeaArch(0f, 34f, yaw = 0f, spanHalf = 15.0f, style = ArchStyle.IRON_BRIDGE)
+            SeaArch(0f, 125f, yaw = 0f, spanHalf = 15.0f, style = ArchStyle.IRON_BRIDGE),
+            SeaArch(0f, 250f, yaw = 0f, spanHalf = 15.0f, style = ArchStyle.IRON_BRIDGE)
         )
 
         val landmarks = listOf(
-            // 3 Towering smoking volcano vents glowing with molten magma atop volcanic bastions
-            Landmark(-84f, 2f, y = 6.0f, yaw = 0f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
-            Landmark(84f, 2f, y = 6.0f, yaw = 1.2f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
-            Landmark(0f, 82f, y = 5.8f, yaw = 2.4f, scale = 1.30f, type = LandmarkType.VOLCANO_VENT),
-            // Scorched shipwrecks & channel buoys
-            Landmark(-34f, -68f, y = 0f, yaw = 0.5f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
-            Landmark(36f, 66f, y = 0f, yaw = -1.3f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
-            Landmark(-14f, -54f, type = LandmarkType.BUOY),
-            Landmark(14f, -54f, type = LandmarkType.BUOY)
+            Landmark(30f, 84f, y = 2.6f, yaw = 0f, scale = 1.2f, type = LandmarkType.VOLCANO_VENT),
+            Landmark(-28f, 164f, y = 2.6f, yaw = 1.1f, scale = 1.25f, type = LandmarkType.VOLCANO_VENT),
+            Landmark(28f, 212f, y = 2.6f, yaw = 2.2f, scale = 1.2f, type = LandmarkType.VOLCANO_VENT),
+            Landmark(26f, 38f, y = 0f, yaw = 0.5f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(-28f, 218f, y = 0f, yaw = -1.3f, scale = 1.1f, type = LandmarkType.SHIPWRECK, solidRadius = 3.0f),
+            Landmark(-11f, 24f, type = LandmarkType.BUOY),
+            Landmark(11f, 24f, type = LandmarkType.BUOY),
+            Landmark(-11f, 316f, type = LandmarkType.BUOY),
+            Landmark(11f, 316f, type = LandmarkType.BUOY)
         )
 
         val barricades = listOf(
-            // Destructible fortress channel booms guarding shortcuts into the inner ring
-            Barricade(nextId++, -34f, 0f, yaw = (PI * 0.5).toFloat(), halfW = 7.5f, hp = 60f, maxHp = 60f),
-            Barricade(nextId++, 34f, 0f, yaw = (PI * 0.5).toFloat(), halfW = 7.5f, hp = 60f, maxHp = 60f),
-            Barricade(nextId++, 0f, -46f, yaw = 0f, halfW = 8.0f, hp = 55f, maxHp = 55f)
+            Barricade(nextId++, 0f, 92f, yaw = 0f, halfW = 8.0f, hp = 60f, maxHp = 60f),
+            Barricade(nextId++, 0f, 206f, yaw = 0f, halfW = 8.0f, hp = 60f, maxHp = 60f)
         )
 
         val powderKegs = listOf(
-            // Chain-detonating gunpowder depots near fort walls & barricades
-            PowderKeg(nextId++, -4f, -51f),
-            PowderKeg(nextId++, 4f, -51f),
-            PowderKeg(nextId++, -48f, -34f),
-            PowderKeg(nextId++, 48f, -34f),
-            PowderKeg(nextId++, -40f, 0f),
-            PowderKeg(nextId++, 40f, 0f),
-            PowderKeg(nextId++, -50f, 34f),
-            PowderKeg(nextId++, 50f, 34f),
-            PowderKeg(nextId++, -16f, -12f),
-            PowderKeg(nextId++, 16f, 12f)
+            PowderKeg(nextId++, -4f, 86f),
+            PowderKeg(nextId++, 4f, 86f),
+            PowderKeg(nextId++, -14f, 144f),
+            PowderKeg(nextId++, 14f, 144f),
+            PowderKeg(nextId++, -4f, 200f),
+            PowderKeg(nextId++, 4f, 200f),
+            PowderKeg(nextId++, -16f, 274f),
+            PowderKeg(nextId++, 16f, 274f)
         )
 
         val whirlpools = listOf(
-            Whirlpool(0f, 54f, outerRadius = 15.0f, coreRadius = 3.2f, pullStrength = 9.0f)
+            Whirlpool(0f, 166f, outerRadius = 14.0f, coreRadius = 3.0f, pullStrength = 9.0f)
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -56f, -44f, 5.7f, hp = 90f, maxHp = 90f),
-            CoastalTower(nextId++, 56f, -44f, 5.7f, hp = 90f, maxHp = 90f),
-            CoastalTower(nextId++, -60f, 44f, 5.7f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, 60f, 44f, 5.7f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, 0f, 0f, 6.3f, hp = 120f, maxHp = 120f)
+            CoastalTower(nextId++, -30f, 44f, 2.1f, hp = 90f, maxHp = 90f),
+            CoastalTower(nextId++, 30f, 84f, 2.2f, hp = 90f, maxHp = 90f),
+            CoastalTower(nextId++, -28f, 164f, 2.2f, hp = 95f, maxHp = 95f),
+            CoastalTower(nextId++, -28f, 292f, 2.2f, hp = 100f, maxHp = 100f),
+            CoastalTower(nextId++, 28f, 292f, 2.2f, hp = 100f, maxHp = 100f)
         )
 
         val enemies = listOf(
-            EnemyShip(nextId++, EnemyType.FIRESHIP, -28f, -14f, 0.8f, hp = 38f, maxHp = 38f),
-            EnemyShip(nextId++, EnemyType.FIRESHIP, 28f, -14f, -0.8f, hp = 38f, maxHp = 38f),
-            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -38f, 28f, 2.2f, hp = 92f, maxHp = 92f),
-            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, 38f, 28f, -2.2f, hp = 92f, maxHp = 92f),
-            EnemyShip(nextId++, EnemyType.GALLEON, 22f, 56f, 3.14f, hp = 135f, maxHp = 135f)
+            EnemyShip(nextId++, EnemyType.FIRESHIP, -14f, 60f, 3.14f, hp = 38f, maxHp = 38f),
+            EnemyShip(nextId++, EnemyType.FIRESHIP, 14f, 68f, 3.14f, hp = 38f, maxHp = 38f),
+            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -14f, 148f, 3.14f, hp = 92f, maxHp = 92f),
+            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, 14f, 192f, 3.14f, hp = 92f, maxHp = 92f),
+            EnemyShip(nextId++, EnemyType.GALLEON, 0f, 278f, 3.14f, hp = 140f, maxHp = 140f)
         )
 
         val monsters = listOf(
-            SeaMonster(nextId++, MonsterType.SEA_SERPENT, -72f, -18f, 1.2f, hp = 120f, maxHp = 120f),
-            SeaMonster(nextId++, MonsterType.SEA_SERPENT, 72f, -18f, -1.2f, hp = 120f, maxHp = 120f)
+            SeaMonster(nextId++, MonsterType.SEA_SERPENT, -12f, 224f, 3.14f, hp = 120f, maxHp = 120f),
+            SeaMonster(nextId++, MonsterType.SEA_SERPENT, 12f, 304f, 3.14f, hp = 125f, maxHp = 125f)
         )
 
         val pickups = listOf(
-            Pickup(0f, -64f, PickupType.FLAME_AMMO),
-            Pickup(-20f, -64f, PickupType.MINE_AMMO),
-            Pickup(20f, -64f, PickupType.LIGHTNING_AMMO),
-            Pickup(-46f, 0f, PickupType.REPAIR),
-            Pickup(46f, 0f, PickupType.REPAIR),
-            Pickup(0f, 42f, PickupType.TREASURE)
+            Pickup(0f, 30f, PickupType.FLAME_AMMO),
+            Pickup(-14f, 108f, PickupType.MINE_AMMO),
+            Pickup(14f, 108f, PickupType.LIGHTNING_AMMO),
+            Pickup(-18f, 186f, PickupType.REPAIR),
+            Pickup(18f, 236f, PickupType.REPAIR),
+            Pickup(0f, 266f, PickupType.TREASURE)
         )
 
         return LevelSpec(
@@ -448,9 +468,12 @@ object LevelGenerator {
             biome = Biome.VOLCANIC,
             missionType = MissionType.DESTROY_FORTS,
             missionTarget = 5,
-            arenaHalfSize = half,
+            arenaHalfX = halfX,
+            arenaMinZ = minZ,
+            arenaMaxZ = maxZ,
             playerStartX = 0f,
-            playerStartZ = -84f,
+            playerStartZ = 0f,
+            endFortress = fortress,
             islands = islands,
             walls = walls,
             arches = arches,
@@ -466,113 +489,109 @@ object LevelGenerator {
     }
 
     /**
-     * Level 4: Frozen Fjord & Imperial Glacial Citadel — Boss Hunt (Defeat the Admiral Flagship)
+     * Level 4: Frozen Fjord 1942 Corridor — Defeat Admiral Flagship & Dock at Fortaleza Glacial
      */
     private fun buildLevel4(): LevelSpec {
         var nextId = 300
-        val half = 135f
+        val halfX = 50f
+        val minZ = -24f
+        val maxZ = 390f
+        val fortressZ = 376f
+        val fortress = EndFortress(
+            name = "FORTALEZA GLACIAL",
+            x = 0f,
+            z = fortressZ,
+            dockX = 0f,
+            dockZ = 361f,
+            dockRadius = 11.5f,
+            width = 36f
+        )
 
-        val islands = emptyList<Island>()
+        val islands = listOf(
+            Island(-30f, 44f, 9.0f, 1.35f, 2),
+            Island(30f, 88f, 9.0f, 1.35f, 0),
+            Island(-30f, 176f, 9.5f, 1.40f, 1),
+            Island(30f, 224f, 9.5f, 1.40f, 2),
+            Island(-30f, 314f, 9.0f, 1.40f, 0),
+            Island(30f, 314f, 9.0f, 1.40f, 1)
+        )
 
         val walls = ArrayList<SeaWall>().apply {
-            addAll(buildPerimeterCoastline(half, WallStyle.ICE_RIDGE, 9.5f))
-            // Glacial fjord walls funneling into the central ice canyon
-            add(SeaWall(-34f, -48f, 13f, 3.8f, yaw = 0.16f, height = 7.4f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(34f, -48f, 13f, 3.8f, yaw = -0.16f, height = 7.4f, style = WallStyle.ICE_RIDGE))
-            // Wooden Arctic naval outpost docks
-            add(SeaWall(-46f, -64f, 3.0f, 10f, yaw = 0.1f, height = 2.0f, style = WallStyle.WOOD_PIER))
-            add(SeaWall(46f, -64f, 3.0f, 10f, yaw = -0.1f, height = 2.0f, style = WallStyle.WOOD_PIER))
-            // Imperial Citadel fortified stone breakwater protecting the Admiral's northern basin
-            add(SeaWall(-32f, 36f, 14f, 3.2f, yaw = -0.12f, height = 5.4f, style = WallStyle.STONE_FORT))
-            add(SeaWall(32f, 36f, 14f, 3.2f, yaw = 0.12f, height = 5.4f, style = WallStyle.STONE_FORT))
-            // Ice-channel labyrinth corridors
-            add(SeaWall(-64f, -48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(64f, -48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(-68f, 48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(68f, 48f, 10f, 4.2f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(-26f, 8f, 4.2f, 16f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(26f, 8f, 4.2f, 16f, yaw = 0f, height = 6.8f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(-86f, 0f, 4.5f, 18f, yaw = 0f, height = 7.2f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(86f, 0f, 4.5f, 18f, yaw = 0f, height = 7.2f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(-42f, 92f, 14f, 4.2f, yaw = 0f, height = 7.0f, style = WallStyle.ICE_RIDGE))
-            add(SeaWall(42f, 92f, 14f, 4.2f, yaw = 0f, height = 7.0f, style = WallStyle.ICE_RIDGE))
+            addAll(buildCorridorCoastlines(halfX, minZ, maxZ, fortressZ, 17f, WallStyle.ICE_RIDGE, 9.5f))
+            add(SeaWall(-30f, 134f, 12f, 3.6f, yaw = 0.08f, height = 7.4f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(30f, 134f, 12f, 3.6f, yaw = -0.08f, height = 7.4f, style = WallStyle.ICE_RIDGE))
+            add(SeaWall(-30f, 266f, 12f, 3.2f, yaw = 0f, height = 5.4f, style = WallStyle.STONE_FORT))
+            add(SeaWall(30f, 266f, 12f, 3.2f, yaw = 0f, height = 5.4f, style = WallStyle.STONE_FORT))
+            // Outpost wooden piers near starting fjord
+            add(SeaWall(-18f, 12f, 2.4f, 9.5f, yaw = 0.05f, height = 2.0f, style = WallStyle.WOOD_PIER))
+            add(SeaWall(18f, 12f, 2.4f, 9.5f, yaw = -0.05f, height = 2.0f, style = WallStyle.WOOD_PIER))
         }
 
         val arches = listOf(
-            // Shimmering crystalline Ice Arches spanning the Fjord & Citadel entrance
-            SeaArch(0f, -48f, yaw = 0f, spanHalf = 15.5f, style = ArchStyle.ICE_ARCH),
-            SeaArch(0f, 36f, yaw = 0f, spanHalf = 15.5f, style = ArchStyle.ICE_ARCH)
+            SeaArch(0f, 134f, yaw = 0f, spanHalf = 15.5f, style = ArchStyle.ICE_ARCH),
+            SeaArch(0f, 266f, yaw = 0f, spanHalf = 15.5f, style = ArchStyle.ICE_ARCH)
         )
 
         val landmarks = listOf(
-            // Towering crystalline iceberg spires atop glacial labyrinth ridges
-            Landmark(-86f, 0f, y = 6.5f, yaw = 0.4f, scale = 1.35f, type = LandmarkType.ICEBERG_SPIRE),
-            Landmark(86f, 0f, y = 6.5f, yaw = -0.8f, scale = 1.35f, type = LandmarkType.ICEBERG_SPIRE),
-            Landmark(-42f, 92f, y = 6.4f, yaw = 1.1f, scale = 1.30f, type = LandmarkType.ICEBERG_SPIRE),
-            Landmark(42f, 92f, y = 6.4f, yaw = -1.4f, scale = 1.30f, type = LandmarkType.ICEBERG_SPIRE),
-            // Arctic lighthouse & frozen outpost village
-            Landmark(-68f, 48f, y = 6.2f, yaw = 0f, scale = 1.10f, type = LandmarkType.LIGHTHOUSE),
-            Landmark(68f, 48f, y = 6.2f, yaw = -0.7f, scale = 1.05f, type = LandmarkType.HARBOR_VILLAGE),
-            // Frozen wrecked ships in the ice fjord
-            Landmark(52f, -24f, y = 0f, yaw = 0.9f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.2f),
-            Landmark(-54f, -20f, y = 0f, yaw = -0.6f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.1f),
-            // Channel beacons
-            Landmark(-15f, -66f, type = LandmarkType.BUOY),
-            Landmark(15f, -66f, type = LandmarkType.BUOY),
-            Landmark(-15f, 20f, type = LandmarkType.BUOY),
-            Landmark(15f, 20f, type = LandmarkType.BUOY)
+            Landmark(-30f, 44f, y = 2.4f, yaw = 0.4f, scale = 1.3f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(30f, 88f, y = 2.4f, yaw = -0.8f, scale = 1.3f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(-30f, 176f, y = 2.7f, yaw = 0f, scale = 1.1f, type = LandmarkType.LIGHTHOUSE),
+            Landmark(30f, 224f, y = 2.4f, yaw = -0.7f, scale = 1.0f, type = LandmarkType.HARBOR_VILLAGE),
+            Landmark(-30f, 314f, y = 2.4f, yaw = 1.0f, scale = 1.3f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(30f, 314f, y = 2.4f, yaw = -1.2f, scale = 1.3f, type = LandmarkType.ICEBERG_SPIRE),
+            Landmark(26f, 52f, y = 0f, yaw = 0.9f, scale = 1.2f, type = LandmarkType.SHIPWRECK, solidRadius = 3.1f),
+            Landmark(-28f, 232f, y = 0f, yaw = -0.6f, scale = 1.15f, type = LandmarkType.SHIPWRECK, solidRadius = 3.1f),
+            Landmark(-12f, 24f, type = LandmarkType.BUOY),
+            Landmark(12f, 24f, type = LandmarkType.BUOY),
+            Landmark(-12f, 344f, type = LandmarkType.BUOY),
+            Landmark(12f, 344f, type = LandmarkType.BUOY)
         )
 
         val barricades = listOf(
-            // Flanking naval booms along the outer ice passages
-            Barricade(nextId++, -56f, 28f, yaw = 0.35f, halfW = 7.5f, hp = 60f, maxHp = 60f),
-            Barricade(nextId++, 56f, 28f, yaw = -0.35f, halfW = 7.5f, hp = 60f, maxHp = 60f)
+            Barricade(nextId++, -14f, 102f, yaw = 0.25f, halfW = 7.5f, hp = 60f, maxHp = 60f),
+            Barricade(nextId++, 14f, 236f, yaw = -0.25f, halfW = 7.5f, hp = 60f, maxHp = 60f)
         )
 
         val powderKegs = listOf(
-            PowderKeg(nextId++, -52f, 22f),
-            PowderKeg(nextId++, 52f, 22f),
-            PowderKeg(nextId++, -14f, 46f),
-            PowderKeg(nextId++, 14f, 46f),
-            PowderKeg(nextId++, -26f, 62f),
-            PowderKeg(nextId++, 26f, 62f),
-            PowderKeg(nextId++, -14f, -26f),
-            PowderKeg(nextId++, 14f, -26f)
+            PowderKeg(nextId++, -14f, 96f),
+            PowderKeg(nextId++, -9f, 96f),
+            PowderKeg(nextId++, 12f, 160f),
+            PowderKeg(nextId++, 14f, 230f),
+            PowderKeg(nextId++, 9f, 230f),
+            PowderKeg(nextId++, -14f, 296f),
+            PowderKeg(nextId++, 14f, 296f)
         )
 
         val whirlpools = listOf(
-            Whirlpool(-54f, 6f, outerRadius = 15.0f, coreRadius = 3.2f, pullStrength = 9.0f),
-            Whirlpool(54f, 6f, outerRadius = 15.0f, coreRadius = 3.2f, pullStrength = 9.0f)
+            Whirlpool(-16f, 178f, outerRadius = 14.0f, coreRadius = 3.0f, pullStrength = 9.0f),
+            Whirlpool(16f, 292f, outerRadius = 14.0f, coreRadius = 3.0f, pullStrength = 9.0f)
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -64f, -48f, 6.2f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, 64f, -48f, 6.2f, hp = 95f, maxHp = 95f)
+            CoastalTower(nextId++, -30f, 314f, 2.3f, hp = 100f, maxHp = 100f),
+            CoastalTower(nextId++, 30f, 314f, 2.3f, hp = 100f, maxHp = 100f)
         )
 
         val enemies = listOf(
-            // Boss Admiral Flagship patrolling the frozen citadel basin!
-            EnemyShip(nextId++, EnemyType.ADMIRAL_BOSS, 0f, 68f, 3.14f, hp = 420f, maxHp = 420f),
-            // Escort fleet
-            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -28f, 56f, 3.14f, hp = 95f, maxHp = 95f),
-            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, 28f, 56f, 3.14f, hp = 95f, maxHp = 95f),
-            EnemyShip(nextId++, EnemyType.FIRESHIP, -44f, -12f, 2.0f, hp = 40f, maxHp = 40f),
-            EnemyShip(nextId++, EnemyType.FIRESHIP, 44f, -12f, -2.0f, hp = 40f, maxHp = 40f)
+            EnemyShip(nextId++, EnemyType.FIRESHIP, -14f, 64f, 3.14f, hp = 40f, maxHp = 40f),
+            EnemyShip(nextId++, EnemyType.FIRESHIP, 14f, 72f, 3.14f, hp = 40f, maxHp = 40f),
+            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -14f, 162f, 3.14f, hp = 95f, maxHp = 95f),
+            EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, 14f, 250f, 3.14f, hp = 95f, maxHp = 95f),
+            EnemyShip(nextId++, EnemyType.ADMIRAL_BOSS, 0f, 326f, 3.14f, hp = 420f, maxHp = 420f)
         )
 
         val monsters = listOf(
-            SeaMonster(nextId++, MonsterType.KRAKEN, 0f, -12f, 3.14f, hp = 180f, maxHp = 180f)
+            SeaMonster(nextId++, MonsterType.KRAKEN, 0f, 212f, 3.14f, hp = 180f, maxHp = 180f)
         )
 
         val pickups = listOf(
-            Pickup(0f, -66f, PickupType.FLAME_AMMO),
-            Pickup(-18f, -66f, PickupType.MINE_AMMO),
-            Pickup(18f, -66f, PickupType.LIGHTNING_AMMO),
-            Pickup(-46f, -30f, PickupType.REPAIR),
-            Pickup(46f, -30f, PickupType.REPAIR),
-            Pickup(0f, 24f, PickupType.REPAIR),
-            Pickup(-74f, 24f, PickupType.TREASURE),
-            Pickup(74f, 24f, PickupType.TREASURE)
+            Pickup(0f, 32f, PickupType.FLAME_AMMO),
+            Pickup(-14f, 118f, PickupType.MINE_AMMO),
+            Pickup(14f, 118f, PickupType.LIGHTNING_AMMO),
+            Pickup(0f, 194f, PickupType.REPAIR),
+            Pickup(0f, 278f, PickupType.REPAIR),
+            Pickup(-18f, 340f, PickupType.TREASURE),
+            Pickup(18f, 340f, PickupType.TREASURE)
         )
 
         return LevelSpec(
@@ -581,9 +600,12 @@ object LevelGenerator {
             biome = Biome.ARCTIC,
             missionType = MissionType.BOSS_HUNT,
             missionTarget = 1,
-            arenaHalfSize = half,
+            arenaHalfX = halfX,
+            arenaMinZ = minZ,
+            arenaMaxZ = maxZ,
             playerStartX = 0f,
-            playerStartZ = -90f,
+            playerStartZ = 0f,
+            endFortress = fortress,
             islands = islands,
             walls = walls,
             arches = arches,

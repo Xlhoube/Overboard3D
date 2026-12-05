@@ -220,7 +220,7 @@ object UpdateManager {
 
         val dialog = GameDialog.build(
             activity,
-            title = "A ACTUALIZAR OVERBOARD 3D",
+            title = "A ACTUALIZAR JOJO OVERBOARD",
             content = container,
             cancelable = false
         )

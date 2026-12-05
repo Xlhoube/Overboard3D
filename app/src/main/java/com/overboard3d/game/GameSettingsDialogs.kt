@@ -143,19 +143,20 @@ object GameSettingsDialogs {
 
     fun showControlsDialog(activity: Activity, onDismiss: () -> Unit) {
         val text = """
-            🧭 NAVEGAÇÃO
-            • Joystick esquerdo: dirige o teu navio pirata por portos, canais, pontes e fiordes.
-            • Passa por baixo das pontes e arcos de pedra, rocha, ferro ou gelo!
+            🧭 CORREDOR NAVAL 1942
+            • Joystick esquerdo: navega para norte pelo estreito marítimo, passando por baixo de pontes e arcos.
+            • ◀ BOMB / ESTIB ▶: canhões laterais  •  ARMA: Lança-Chamas, Minas e Relâmpago.
+            • Rebenta barris de pólvora e barricadas para abrir atalhos e apanhar ouro!
 
-            💣 ARSENAL NAVAL
-            • ◀ BOMB / ESTIB ▶: rajadas de 3 canhões laterais (Bombordo e Estibordo).
-            • ARMA: dispara Lança-Chamas, larga Minas Aquáticas ou lança Relâmpago em Cadeia.
-            • TROCAR: alterna entre as 3 armas especiais.
+            🏰 ENTRAR NA FORTALEZA (TURN-BASED)
+            • No fim de cada mar, encosta ao cais luminoso da Fortaleza para a invadir!
+            • Dentro da fortaleza combates por turnos com a tua tripulação:
+              - ⚔ ATACAR: golpe direto e ganha +1⚡ energia.
+              - ★ ESPECIAL (2⚡): habilidade única de cada pirata (cura, área, atordoar...).
+              - 🛡 DEFENDER: reduz 50% do dano, cura 12% e ganha +1⚡.
 
-            🔥 CENÁRIOS INTERATIVOS
-            • Barris de Pólvora: rebentam em cadeia e destroem inimigos e barricadas próximas!
-            • Barricadas de Madeira: explode-as para abrir atalhos e enseadas com tesouros.
-            • Redemoinhos: evitam que fiques preso no vórtice — ou atrai brulotes para lá!
+            ⚓ PORTO ENTRE NÍVEIS
+            • Ao conquistar cada fortaleza, gasta Ouro no Porto para recrutar até 5 piratas, treinar a tripulação e melhorar o barco!
         """.trimIndent()
 
         val dialog = GameDialog.build(

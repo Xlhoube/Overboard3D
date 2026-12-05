@@ -45,7 +45,7 @@ class WorldSceneryTest {
         world.monsters.clear()
         // Keep one distant tower so the level stays in PLAYING phase during movement test
         world.towers.clear()
-        world.towers.add(com.overboard3d.game.CoastalTower(888, 95f, 95f, 1f))
+        world.towers.add(com.overboard3d.game.CoastalTower(888, 30f, 95f, 1f))
 
         // Place a sea arch centered ahead of the ship — ship should pass straight under its center!
         world.arches.add(SeaArch(0f, 10f, yaw = 0f, spanHalf = 12f, style = ArchStyle.STONE_BRIDGE))
@@ -104,7 +104,7 @@ class WorldSceneryTest {
         world.enemies.clear()
         world.monsters.clear()
         world.towers.clear()
-        world.towers.add(com.overboard3d.game.CoastalTower(889, 95f, 95f, 1f))
+        world.towers.add(com.overboard3d.game.CoastalTower(889, 30f, 95f, 1f))
 
         world.whirlpools.add(Whirlpool(0f, 0f, outerRadius = 20f, coreRadius = 3f, pullStrength = 12f))
         world.player.x = 12f

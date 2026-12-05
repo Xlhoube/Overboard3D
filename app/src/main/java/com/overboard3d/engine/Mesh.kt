@@ -3,6 +3,8 @@ package com.overboard3d.engine
 import android.opengl.GLES30
 import com.overboard3d.game.ArchStyle
 import com.overboard3d.game.Biome
+import com.overboard3d.game.CrewRole
+import com.overboard3d.game.GarrisonArchetype
 import com.overboard3d.game.WallStyle
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -919,6 +921,279 @@ object MeshFactory {
                 mb.addQuad(p00, p01, p11, p10, waterColor)
             }
         }
+        return mb.build()
+    }
+
+    /**
+     * Grand 3D end-of-level coastal fortress citadel (~34 wide, ~12 deep, ~10 tall)
+     * with twin corner towers, dark central arched gate, glowing lanterns, banners,
+     * and a wooden docking pier extending toward -Z.
+     */
+    fun createEndFortress(biome: Biome): Mesh {
+        val mb = MeshBuilder()
+        val (wallCol, darkCol, trimCol, bannerCol) = when (biome) {
+            Biome.TROPICAL -> listOf(
+                Vec3(0.76f, 0.70f, 0.54f), Vec3(0.50f, 0.45f, 0.36f),
+                Vec3(0.88f, 0.80f, 0.62f), Vec3(0.88f, 0.18f, 0.16f)
+            )
+            Biome.STORM -> listOf(
+                Vec3(0.34f, 0.37f, 0.44f), Vec3(0.20f, 0.22f, 0.28f),
+                Vec3(0.48f, 0.52f, 0.58f), Vec3(0.26f, 0.48f, 0.88f)
+            )
+            Biome.VOLCANIC -> listOf(
+                Vec3(0.22f, 0.18f, 0.20f), Vec3(0.14f, 0.11f, 0.12f),
+                Vec3(0.42f, 0.24f, 0.18f), Vec3(1.15f, 0.42f, 0.08f)
+            )
+            Biome.ARCTIC -> listOf(
+                Vec3(0.68f, 0.86f, 0.96f), Vec3(0.32f, 0.62f, 0.84f),
+                Vec3(0.92f, 0.96f, 1.00f), Vec3(0.18f, 0.52f, 0.88f)
+            )
+        }
+        val glow = Vec3(1.20f, 0.92f, 0.28f)
+        val wood = Vec3(0.58f, 0.38f, 0.18f)
+        val darkWood = Vec3(0.36f, 0.22f, 0.10f)
+        val gateDark = Vec3(0.06f, 0.06f, 0.08f)
+
+        // Left and right main fortress curtain wings flanking the central gatehouse
+        mb.addBox(-10.5f, 3.8f, 2.0f, 12.0f, 8.2f, 10.5f, wallCol)
+        mb.addBox(10.5f, 3.8f, 2.0f, 12.0f, 8.2f, 10.5f, wallCol)
+        // Upper gatehouse bridge linking wings above the dark gate portal
+        mb.addBox(0f, 6.2f, 2.0f, 9.2f, 3.8f, 10.2f, darkCol)
+        mb.addBox(0f, 2.2f, 3.6f, 8.8f, 5.2f, 5.4f, gateDark) // dark deep gate recess
+
+        // Twin flanking bastion corner towers
+        for (sx in listOf(-15.5f, 15.5f)) {
+            mb.addBox(sx, 5.2f, -1.5f, 5.6f, 11.0f, 6.0f, wallCol * 0.95f)
+            mb.addBox(sx, 11.0f, -1.5f, 6.2f, 0.8f, 6.6f, trimCol)
+            mb.addBox(sx, 13.4f, -1.5f, 0.24f, 4.2f, 0.24f, darkWood)
+            mb.addBox(sx, 14.6f, -2.5f, 0.14f, 1.4f, 2.2f, bannerCol)
+        }
+
+        // Battlement merlons along the front parapet
+        for (i in -6..6) {
+            mb.addBox(i * 2.4f, 8.5f, -3.0f, 1.4f, 1.2f, 1.1f, trimCol)
+        }
+
+        // Warm glowing lanterns flanking the entrance gate
+        mb.addBox(-4.8f, 4.2f, -3.4f, 0.8f, 1.1f, 0.8f, glow)
+        mb.addBox(4.8f, 4.2f, -3.4f, 0.8f, 1.1f, 0.8f, glow)
+
+        // Wooden docking pier jutting south toward -Z where the ship pulls alongside!
+        mb.addBox(0f, 0.72f, -9.5f, 7.6f, 0.45f, 12.5f, wood)
+        for (pz in listOf(-5.5f, -10.0f, -14.5f)) {
+            mb.addBox(-3.4f, 0.2f, pz, 0.6f, 1.9f, 0.6f, darkWood)
+            mb.addBox(3.4f, 0.2f, pz, 0.6f, 1.9f, 0.6f, darkWood)
+        }
+        mb.addBox(-3.3f, 1.45f, -14.8f, 0.5f, 1.2f, 0.5f, glow)
+        mb.addBox(3.3f, 1.45f, -14.8f, 0.5f, 1.2f, 0.5f, glow)
+
+        return mb.build()
+    }
+
+    /** Glowing octagonal ring (unit radius 1.0) used for docking zone & turn-battle highlights. */
+    fun createDockRing(): Mesh {
+        val mb = MeshBuilder()
+        val ringCol = Vec3(1.15f, 0.92f, 0.26f)
+        val sides = 16
+        for (i in 0 until sides) {
+            val a = (2.0 * PI * i / sides).toFloat()
+            val cx = cos(a) * 0.94f
+            val cz = sin(a) * 0.94f
+            mb.addOrientedBox(cx, 0.08f, cz, 0.14f, 0.14f, 0.36f, yaw = -a, color = ringCol)
+        }
+        return mb.build()
+    }
+
+    /**
+     * 3D interior Fortress Courtyard stage (30 wide x 20 deep) for turn-based battles.
+     */
+    fun createFortressCourtyard(biome: Biome): Mesh {
+        val mb = MeshBuilder()
+        val (floorCol, floorAlt, wallCol, trimCol) = when (biome) {
+            Biome.TROPICAL -> listOf(
+                Vec3(0.68f, 0.62f, 0.48f), Vec3(0.58f, 0.52f, 0.40f),
+                Vec3(0.74f, 0.68f, 0.54f), Vec3(0.86f, 0.78f, 0.62f)
+            )
+            Biome.STORM -> listOf(
+                Vec3(0.28f, 0.31f, 0.38f), Vec3(0.22f, 0.24f, 0.30f),
+                Vec3(0.36f, 0.40f, 0.48f), Vec3(0.50f, 0.54f, 0.62f)
+            )
+            Biome.VOLCANIC -> listOf(
+                Vec3(0.22f, 0.18f, 0.19f), Vec3(0.32f, 0.20f, 0.18f),
+                Vec3(0.24f, 0.18f, 0.20f), Vec3(0.95f, 0.36f, 0.10f)
+            )
+            Biome.ARCTIC -> listOf(
+                Vec3(0.62f, 0.80f, 0.92f), Vec3(0.48f, 0.68f, 0.84f),
+                Vec3(0.72f, 0.88f, 0.97f), Vec3(0.92f, 0.96f, 1.00f)
+            )
+        }
+        val brazierIron = Vec3(0.22f, 0.24f, 0.28f)
+        val fireGlow = Vec3(1.25f, 0.68f, 0.16f)
+        val crateCol = Vec3(0.56f, 0.36f, 0.18f)
+
+        // Checkered paved stone courtyard floor
+        for (ix in -4..4) {
+            for (iz in -3..3) {
+                val tile = if ((ix + iz) % 2 == 0) floorCol else floorAlt
+                mb.addBox(ix * 3.4f, -0.3f, iz * 3.0f, 3.35f, 0.6f, 2.95f, tile)
+            }
+        }
+
+        // Back battlement fortress wall (+Z) with central arch alcove & banners
+        mb.addBox(0f, 4.2f, 10.5f, 32.0f, 8.4f, 2.2f, wallCol)
+        mb.addBox(0f, 2.6f, 9.6f, 6.5f, 5.2f, 1.2f, Vec3(0.08f, 0.08f, 0.10f))
+        for (i in -5..5) {
+            mb.addBox(i * 2.8f, 8.9f, 10.5f, 1.6f, 1.2f, 2.4f, trimCol)
+        }
+
+        // Side colonnade pillars
+        for (sx in listOf(-14.0f, 14.0f)) {
+            for (pz in listOf(-5.5f, 1.5f, 8.5f)) {
+                mb.addBox(sx, 3.6f, pz, 2.0f, 7.2f, 2.0f, wallCol * 0.92f)
+                mb.addBox(sx, 7.4f, pz, 2.4f, 0.6f, 2.4f, trimCol)
+            }
+        }
+
+        // Corner glowing fire braziers
+        for (bx in listOf(-10.5f, 10.5f)) {
+            for (bz in listOf(-6.8f, 7.6f)) {
+                mb.addPrism(bx, 0f, bz, 0.65f, 0.85f, 1.1f, 6, brazierIron)
+                mb.addBox(bx, 1.45f, bz, 0.72f, 0.78f, 0.72f, fireGlow)
+            }
+        }
+
+        // Decorative courtyard wooden supply crates along back corners
+        mb.addBox(-7.5f, 0.65f, 8.0f, 1.3f, 1.3f, 1.3f, crateCol)
+        mb.addBox(7.5f, 0.65f, 8.0f, 1.3f, 1.3f, 1.3f, crateCol)
+
+        return mb.build()
+    }
+
+    /** Stylized low-poly 3D crew pirate figure facing +Z. */
+    fun createCrewFigure(role: CrewRole): Mesh {
+        val mb = MeshBuilder()
+        val skin = Vec3(0.92f, 0.75f, 0.60f)
+        val boots = Vec3(0.20f, 0.14f, 0.10f)
+        val pants = Vec3(0.22f, 0.24f, 0.30f)
+        val steel = Vec3(0.78f, 0.82f, 0.88f)
+        val wood = Vec3(0.46f, 0.28f, 0.14f)
+
+        val (coatCol, hatCol, accentCol) = when (role) {
+            CrewRole.CAPTAIN -> Triple(Vec3(0.84f, 0.18f, 0.18f), Vec3(0.16f, 0.14f, 0.16f), Vec3(0.98f, 0.82f, 0.24f))
+            CrewRole.SWASHBUCKLER -> Triple(Vec3(0.18f, 0.56f, 0.82f), Vec3(0.88f, 0.22f, 0.20f), Vec3(0.94f, 0.90f, 0.80f))
+            CrewRole.GUNNER -> Triple(Vec3(0.86f, 0.48f, 0.14f), Vec3(0.24f, 0.24f, 0.28f), Vec3(0.96f, 0.82f, 0.24f))
+            CrewRole.SURGEON -> Triple(Vec3(0.18f, 0.72f, 0.44f), Vec3(0.92f, 0.94f, 0.92f), Vec3(0.92f, 0.24f, 0.24f))
+            CrewRole.BRUISER -> Triple(Vec3(0.56f, 0.32f, 0.20f), Vec3(0.36f, 0.38f, 0.42f), Vec3(0.88f, 0.72f, 0.28f))
+            CrewRole.PYRO -> Triple(Vec3(0.78f, 0.22f, 0.42f), Vec3(0.98f, 0.52f, 0.14f), Vec3(1.15f, 0.78f, 0.20f))
+        }
+
+        val bulk = if (role == CrewRole.BRUISER) 1.18f else 1.0f
+
+        // Legs & boots
+        mb.addBox(-0.26f * bulk, 0.45f, 0f, 0.30f * bulk, 0.90f, 0.32f, boots)
+        mb.addBox(0.26f * bulk, 0.45f, 0f, 0.30f * bulk, 0.90f, 0.32f, boots)
+        mb.addBox(0f, 0.98f, 0f, 0.86f * bulk, 0.32f, 0.44f, pants)
+
+        // Torso coat & belt
+        mb.addBox(0f, 1.56f, 0f, 0.96f * bulk, 0.96f * bulk, 0.52f * bulk, coatCol)
+        mb.addBox(0f, 1.18f, 0f, 1.00f * bulk, 0.18f, 0.56f * bulk, accentCol)
+
+        // Arms
+        mb.addBox(-0.62f * bulk, 1.52f, 0.12f, 0.26f, 0.76f, 0.28f, coatCol)
+        mb.addBox(0.62f * bulk, 1.52f, 0.26f, 0.26f, 0.76f, 0.28f, coatCol)
+
+        // Head
+        mb.addBox(0f, 2.34f, 0f, 0.62f, 0.62f, 0.62f, skin)
+
+        // Role-specific headgear & weapon pointing +Z
+        when (role) {
+            CrewRole.CAPTAIN -> {
+                mb.addBox(0f, 2.72f, 0f, 1.15f, 0.18f, 0.92f, hatCol)
+                mb.addBox(0f, 2.90f, -0.05f, 0.72f, 0.32f, 0.65f, hatCol)
+                mb.addBox(0.28f, 3.05f, -0.15f, 0.18f, 0.32f, 0.45f, accentCol)
+                mb.addBox(0.64f, 1.48f, 0.76f, 0.16f, 0.24f, 0.88f, wood)
+                mb.addBox(0.64f, 1.54f, 1.05f, 0.12f, 0.14f, 0.52f, steel)
+            }
+            CrewRole.SWASHBUCKLER -> {
+                mb.addBox(0f, 2.68f, 0f, 0.68f, 0.22f, 0.68f, hatCol)
+                mb.addBox(0.64f, 1.78f, 0.86f, 0.10f, 0.16f, 1.35f, steel)
+            }
+            CrewRole.GUNNER -> {
+                mb.addBox(0f, 2.68f, 0f, 0.72f, 0.26f, 0.72f, hatCol)
+                mb.addBox(0.62f, 1.48f, 0.86f, 0.24f, 0.24f, 1.25f, wood)
+                mb.addBox(0.62f, 1.50f, 1.45f, 0.32f, 0.32f, 0.24f, steel)
+            }
+            CrewRole.SURGEON -> {
+                mb.addBox(0f, 2.74f, 0f, 0.70f, 0.30f, 0.70f, hatCol)
+                mb.addBox(0.64f, 1.58f, 0.62f, 0.36f, 0.44f, 0.36f, Vec3(0.32f, 1.05f, 0.52f))
+            }
+            CrewRole.BRUISER -> {
+                mb.addBox(0f, 2.72f, 0f, 0.74f, 0.36f, 0.74f, hatCol)
+                mb.addBox(0.72f, 1.68f, 0.78f, 0.16f, 0.16f, 1.30f, wood)
+                mb.addBox(0.72f, 1.72f, 1.28f, 0.46f, 0.52f, 0.38f, steel)
+            }
+            CrewRole.PYRO -> {
+                mb.addBox(0f, 2.76f, 0f, 0.68f, 0.40f, 0.68f, hatCol)
+                mb.addBox(0.64f, 1.62f, 0.82f, 0.14f, 0.14f, 1.35f, wood)
+                mb.addBox(0.64f, 1.68f, 1.48f, 0.36f, 0.36f, 0.36f, accentCol)
+            }
+        }
+
+        return mb.build()
+    }
+
+    /** Stylized low-poly 3D fortress garrison enemy figure facing +Z. */
+    fun createGarrisonFigure(archetype: GarrisonArchetype): Mesh {
+        val mb = MeshBuilder()
+        val skin = Vec3(0.86f, 0.70f, 0.58f)
+        val boots = Vec3(0.16f, 0.14f, 0.14f)
+        val steel = Vec3(0.66f, 0.70f, 0.76f)
+        val wood = Vec3(0.42f, 0.24f, 0.14f)
+
+        val (armorCol, helmCol, accentCol) = when (archetype) {
+            GarrisonArchetype.SOLDIER -> Triple(Vec3(0.24f, 0.32f, 0.56f), Vec3(0.58f, 0.62f, 0.68f), Vec3(0.84f, 0.22f, 0.20f))
+            GarrisonArchetype.MUSKETEER -> Triple(Vec3(0.26f, 0.42f, 0.34f), Vec3(0.18f, 0.22f, 0.20f), Vec3(0.92f, 0.80f, 0.26f))
+            GarrisonArchetype.BRUTE -> Triple(Vec3(0.32f, 0.28f, 0.34f), Vec3(0.46f, 0.48f, 0.52f), Vec3(0.88f, 0.36f, 0.16f))
+            GarrisonArchetype.PYROMANCER -> Triple(Vec3(0.44f, 0.16f, 0.20f), Vec3(0.22f, 0.14f, 0.18f), Vec3(1.20f, 0.48f, 0.10f))
+            GarrisonArchetype.COMMANDER_BOSS -> Triple(Vec3(0.18f, 0.14f, 0.24f), Vec3(0.86f, 0.18f, 0.22f), Vec3(1.05f, 0.84f, 0.22f))
+        }
+
+        val bulk = if (archetype == GarrisonArchetype.BRUTE || archetype == GarrisonArchetype.COMMANDER_BOSS) 1.2f else 1.0f
+
+        mb.addBox(-0.26f * bulk, 0.45f, 0f, 0.30f * bulk, 0.90f, 0.32f, boots)
+        mb.addBox(0.26f * bulk, 0.45f, 0f, 0.30f * bulk, 0.90f, 0.32f, boots)
+        mb.addBox(0f, 0.98f, 0f, 0.88f * bulk, 0.32f, 0.44f, armorCol * 0.72f)
+
+        mb.addBox(0f, 1.58f, 0f, 0.98f * bulk, 0.98f * bulk, 0.54f * bulk, armorCol)
+        mb.addBox(0f, 1.22f, 0f, 1.02f * bulk, 0.18f, 0.58f * bulk, accentCol)
+
+        mb.addBox(-0.64f * bulk, 1.54f, 0.12f, 0.28f, 0.78f, 0.28f, armorCol)
+        mb.addBox(0.64f * bulk, 1.54f, 0.26f, 0.28f, 0.78f, 0.28f, armorCol)
+
+        mb.addBox(0f, 2.36f, 0f, 0.62f, 0.62f, 0.62f, skin)
+        mb.addBox(0f, 2.74f, 0f, 0.80f * bulk, 0.34f, 0.80f * bulk, helmCol)
+        if (archetype == GarrisonArchetype.COMMANDER_BOSS) {
+            // Plumed Commander crest + gold epaulets
+            mb.addBox(-0.66f, 2.08f, 0f, 0.36f, 0.22f, 0.48f, accentCol)
+            mb.addBox(0.66f, 2.08f, 0f, 0.36f, 0.22f, 0.48f, accentCol)
+            mb.addBox(0f, 3.06f, -0.15f, 0.22f, 0.42f, 0.65f, accentCol)
+        }
+
+        // Weapon pointing +Z
+        when (archetype) {
+            GarrisonArchetype.MUSKETEER -> {
+                mb.addBox(0.64f, 1.52f, 0.95f, 0.18f, 0.20f, 1.55f, wood)
+                mb.addBox(0.64f, 1.58f, 1.30f, 0.12f, 0.12f, 1.00f, steel)
+            }
+            GarrisonArchetype.PYROMANCER -> {
+                mb.addBox(0.66f, 1.62f, 0.82f, 0.16f, 0.16f, 1.40f, wood)
+                mb.addBox(0.66f, 1.68f, 1.48f, 0.38f, 0.38f, 0.38f, accentCol)
+            }
+            else -> {
+                mb.addBox(0.68f * bulk, 1.72f, 0.88f, 0.14f, 0.18f, 1.42f, steel)
+            }
+        }
+
         return mb.build()
     }
 }

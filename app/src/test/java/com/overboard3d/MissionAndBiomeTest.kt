@@ -16,29 +16,37 @@ import org.junit.Test
 class MissionAndBiomeTest {
 
     @Test
-    fun fourLevelsHaveDistinctBiomesAndMissions() {
+    fun fourLevelsAre1942RectangularCorridorsWithDistinctBiomesAndFortresses() {
         val specs = (1..LevelGenerator.TOTAL_LEVELS).map { LevelGenerator.createLevel(it) }
         assertEquals(4, specs.size)
         assertEquals(4, specs.map { it.biome }.toSet().size)
         assertEquals(4, specs.map { it.missionType }.toSet().size)
-        assertTrue("Maps should be larger than 100 units", specs.all { it.arenaHalfSize >= 110f })
+        for (spec in specs) {
+            val width = spec.arenaHalfX * 2f
+            val length = spec.arenaMaxZ - spec.arenaMinZ
+            assertTrue("Level ${spec.index} should be a long vertical 1942 rectangle (len=$length, w=$width)", length >= width * 2.5f)
+            assertTrue("Level ${spec.index} fortress dock should be near north end", spec.endFortress.dockZ > spec.arenaMaxZ - 40f)
+        }
     }
 
     @Test
-    fun treasureHuntCompletesWhenAllTreasuresCollected() {
+    fun treasureHuntGrantsBonusAndAllowsFortressDocking() {
         val world = GameWorld(sound = null)
         world.loadLevel(1, resetScore = true, targetPhase = GamePhase.PLAYING)
         assertEquals(Biome.TROPICAL, world.biome)
         assertEquals(MissionType.TREASURE_HUNT, world.missionType)
         assertFalse(world.isMissionComplete())
 
+        val goldBefore = world.player.gold
         world.treasuresCollected = world.missionTarget
         world.step(0.033f, InputState())
-        assertEquals(GamePhase.LEVEL_CLEAR, world.phase)
+        assertTrue(world.seaBonusAwarded)
+        assertTrue(world.player.gold > goldBefore)
+        assertEquals(GamePhase.PLAYING, world.phase)
     }
 
     @Test
-    fun survivalMissionCountsDownAndCompletesAtZero() {
+    fun survivalMissionGrantsBonusAtZeroAndStaysActiveForFortress() {
         val world = GameWorld(sound = null)
         world.loadLevel(2, resetScore = true, targetPhase = GamePhase.PLAYING)
         assertEquals(Biome.STORM, world.biome)
@@ -46,7 +54,8 @@ class MissionAndBiomeTest {
 
         world.survivalTimer = 0.02f
         world.step(0.05f, InputState())
-        assertEquals(GamePhase.LEVEL_CLEAR, world.phase)
+        assertTrue(world.seaBonusAwarded)
+        assertEquals(GamePhase.PLAYING, world.phase)
     }
 
     @Test
@@ -72,7 +81,7 @@ class MissionAndBiomeTest {
     }
 
     @Test
-    fun bossHuntExposesBossHpAndCompletesWhenBossDefeated() {
+    fun bossHuntExposesBossHpAndBonusTriggersWhenBossDefeated() {
         val world = GameWorld(sound = null)
         world.loadLevel(4, resetScore = true, targetPhase = GamePhase.PLAYING)
         assertEquals(Biome.ARCTIC, world.biome)
@@ -83,6 +92,6 @@ class MissionAndBiomeTest {
 
         world.enemies.removeAll { it.type == EnemyType.ADMIRAL_BOSS }
         world.step(0.033f, InputState())
-        assertEquals(GamePhase.LEVEL_CLEAR, world.phase)
+        assertTrue(world.seaBonusAwarded)
     }
 }

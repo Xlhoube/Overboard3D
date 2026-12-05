@@ -89,7 +89,7 @@ class GameWorldTest {
     }
 
     @Test
-    fun clearingAllThreatsTriggersLevelClear() {
+    fun clearingAllThreatsAwardsBonusAndDockingEntersFortress() {
         val world = GameWorld(sound = null)
         world.startNewGame()
         world.enemies.clear()
@@ -97,6 +97,13 @@ class GameWorldTest {
         world.monsters.clear()
 
         world.step(0.033f, InputState())
-        assertEquals(GamePhase.LEVEL_CLEAR, world.phase)
+        assertTrue("Clearing sea threats should award bonus", world.seaBonusAwarded)
+        assertEquals(GamePhase.PLAYING, world.phase)
+
+        // Sail up to the fortress dock at north end
+        world.player.x = world.endFortress.dockX
+        world.player.z = world.endFortress.dockZ
+        repeat(30) { world.step(0.05f, InputState()) }
+        assertEquals(GamePhase.FORTRESS_BATTLE, world.phase)
     }
 }

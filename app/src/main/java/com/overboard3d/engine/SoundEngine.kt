@@ -29,6 +29,8 @@ class SoundEngine {
     private val mineDropPcm: ShortArray by lazy { synthMineDrop() }
     private val pickupPcm: ShortArray by lazy { synthPickup() }
     private val splashPcm: ShortArray by lazy { synthSplash() }
+    private val swordSlashPcm: ShortArray by lazy { synthSwordSlash() }
+    private val healPcm: ShortArray by lazy { synthHeal() }
 
     fun playCannon() = playAsync(cannonPcm, 0.55f)
     fun playExplosion() = playAsync(explosionPcm, 0.72f)
@@ -37,6 +39,8 @@ class SoundEngine {
     fun playMineDrop() = playAsync(mineDropPcm, 0.45f)
     fun playPickup() = playAsync(pickupPcm, 0.45f)
     fun playSplash() = playAsync(splashPcm, 0.35f)
+    fun playSwordSlash() = playAsync(swordSlashPcm, 0.48f)
+    fun playHeal() = playAsync(healPcm, 0.46f)
 
     private fun playAsync(pcm: ShortArray, volume: Float) {
         val scaled = (volume * masterVolume).coerceIn(0f, 1f)
@@ -172,6 +176,42 @@ class SoundEngine {
             val env = exp(-t * 10f)
             lp += ((rng.nextFloat() * 2f - 1f) - lp) * 0.35f
             out[i] = (lp * env * 15000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthSwordSlash(): ShortArray {
+        val len = (sampleRate * 0.16f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(606)
+        var prev = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = exp(-t * 17f)
+            val white = rng.nextFloat() * 2f - 1f
+            // High-pass filtered noise + crisp metallic shimmer
+            val hp = white - prev * 0.82f
+            prev = white
+            val ring = sin(2.0 * PI * (1450.0 + t * 2200.0) * t).toFloat() * 0.42f
+            out[i] = ((hp * 0.65f + ring) * env * 20000f).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun synthHeal(): ShortArray {
+        val len = (sampleRate * 0.28f).toInt()
+        val out = ShortArray(len)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val freq = when {
+                t < 0.07f -> 440.0
+                t < 0.14f -> 554.37
+                t < 0.21f -> 659.25
+                else -> 880.0
+            }
+            val env = exp(-t * 5.5f)
+            val chime = sin(2.0 * PI * freq * t).toFloat() + sin(2.0 * PI * freq * 2.0 * t).toFloat() * 0.22f
+            out[i] = (chime * env * 14500f).toInt().coerceIn(-32767, 32767).toShort()
         }
         return out
     }

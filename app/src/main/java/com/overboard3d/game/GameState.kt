@@ -5,6 +5,8 @@ import com.overboard3d.engine.Vec3
 enum class GamePhase {
     TITLE,
     PLAYING,
+    FORTRESS_BATTLE,
+    PORT_UPGRADE,
     LEVEL_CLEAR,
     LEVEL_UP,
     VICTORY,
@@ -346,6 +348,16 @@ data class MinimapBox(
     val kind: Int // 0=stone/cliff wall, 1=pier, 2=ice/volcanic wall, 3=arch bridge, 4=barricade
 )
 
+data class EndFortress(
+    val name: String,
+    val x: Float,
+    val z: Float,
+    val dockX: Float,
+    val dockZ: Float,
+    val dockRadius: Float = 11.0f,
+    val width: Float = 36f
+)
+
 data class HudSnapshot(
     val phase: GamePhase = GamePhase.TITLE,
     val levelIndex: Int = 1,
@@ -373,7 +385,18 @@ data class HudSnapshot(
     val playerX: Float = 0f,
     val playerZ: Float = 0f,
     val playerYaw: Float = 0f,
-    val arenaHalfSize: Float = 110f,
+    val arenaHalfSize: Float = 155f,
+    val arenaHalfX: Float = 44f,
+    val arenaMinZ: Float = -24f,
+    val arenaMaxZ: Float = 310f,
+    val fortressX: Float = 0f,
+    val fortressZ: Float = 296f,
+    val fortressName: String = "",
+    val dockProgress: Float = 0f,
+    val crewCount: Int = 3,
+    val crewMax: Int = CrewFactory.MAX_CREW_SIZE,
+    val battle: BattleHudSnapshot? = null,
+    val port: PortHudSnapshot? = null,
     val blips: List<MinimapBlip> = emptyList(),
     val minimapBoxes: List<MinimapBox> = emptyList(),
     val statusBanner: String = "",

@@ -40,10 +40,10 @@ class MainActivity : AppCompatActivity() {
         inputState = InputState()
 
         val versionTag = try {
-            val vName = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
+            val vName = packageManager.getPackageInfo(packageName, 0).versionName ?: "2.0.0"
             "v$vName"
         } catch (_: Throwable) {
-            "v1.3.0"
+            "v2.0.0"
         }
 
         hudView = HudOverlayView(
@@ -68,6 +68,36 @@ class MainActivity : AppCompatActivity() {
             onChooseSkill = { index ->
                 synchronized(gameWorld) {
                     gameWorld.chooseSkill(index)
+                }
+            },
+            onBattleAction = { action ->
+                synchronized(gameWorld) {
+                    gameWorld.performBattleAction(action)
+                }
+            },
+            onSelectBattleTarget = { targetIdx ->
+                synchronized(gameWorld) {
+                    gameWorld.selectBattleTarget(targetIdx)
+                }
+            },
+            onBuyRecruit = { recruitIdx ->
+                synchronized(gameWorld) {
+                    gameWorld.buyRecruit(recruitIdx)
+                }
+            },
+            onBuyCrewTraining = {
+                synchronized(gameWorld) {
+                    gameWorld.buyCrewTraining()
+                }
+            },
+            onBuyShipUpgrade = { upgradeIdx ->
+                synchronized(gameWorld) {
+                    gameWorld.buyShipUpgrade(upgradeIdx)
+                }
+            },
+            onProceedFromPort = {
+                synchronized(gameWorld) {
+                    gameWorld.proceedFromPort()
                 }
             },
             onOpenAudioSettings = { openAudioDialog() },

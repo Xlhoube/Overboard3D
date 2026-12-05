@@ -20,21 +20,27 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Multi-touch Android overlay providing:
- * - Scenic animated Title Screen over the live 3D harbor with 4-Sea live preview selector,
- *   metallic gold logo & nautical helm crest, Audio controls, and Captain's Manual
- * - Left virtual thumbstick & right broadside/weapon controls during gameplay
- * - In-game quick Mute & Audio Volume settings buttons
- * - Architectural minimap, Hull/XP bars, Mission Objective, Boss HP bar & Level-Up cards
+ * Multi-touch Android overlay for Jojo Overboard:
+ * - Scenic animated Title Screen over the live 3D harbor with 4-Sea live preview selector
+ * - 1942 Rectangular Sea Corridor HUD: vertical radar minimap, docking progress, crew count,
+ *   virtual thumbstick, broadside/weapon controls, and audio controls
+ * - Turn-Based 3D Fortress Battle HUD: crew cards, tappable enemy targets, Attack/Special/Defend
+ * - Post-Level Port Shipyard Screen: recruit crew (up to 5), train crew, and upgrade ship
  */
 class HudOverlayView(
     context: Context,
     private val input: InputState,
-    private val versionLabel: String = "v1.3.0",
+    private val versionLabel: String = "v2.0.0",
     private val onStartLevel: (Int) -> Unit,
     private val onPreviewLevel: (Int) -> Unit = {},
     private val onReturnToTitle: () -> Unit = {},
     private val onChooseSkill: (Int) -> Unit = {},
+    private val onBattleAction: (TurnAction) -> Unit = {},
+    private val onSelectBattleTarget: (Int) -> Unit = {},
+    private val onBuyRecruit: (Int) -> Unit = {},
+    private val onBuyCrewTraining: () -> Unit = {},
+    private val onBuyShipUpgrade: (Int) -> Unit = {},
+    private val onProceedFromPort: () -> Unit = {},
     private val onOpenAudioSettings: () -> Unit = {},
     private val onToggleQuickMute: () -> Unit = {},
     private val onOpenControlsGuide: () -> Unit = {}
@@ -72,6 +78,18 @@ class HudOverlayView(
     private var titleQuickMuteRect = RectF()
     private val titleLevelCardRects = Array(4) { RectF() }
 
+    // Turn-based Fortress Battle rects
+    private var battleAttackRect = RectF()
+    private var battleSpecialRect = RectF()
+    private var battleDefendRect = RectF()
+    private val battleEnemyRects = Array(4) { RectF() }
+
+    // Port Recruit & Ship Upgrade rects
+    private val portRecruitRects = Array(3) { RectF() }
+    private var portTrainRect = RectF()
+    private val portUpgradeRects = Array(4) { RectF() }
+    private var portSailRect = RectF()
+
     private var endRetryRect = RectF()
     private var endMenuRect = RectF()
     private val skillCardRects = Array(3) { RectF() }
@@ -82,7 +100,7 @@ class HudOverlayView(
 
     // Reusable Paints
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(182, 10, 22, 38)
+        color = Color.argb(188, 10, 22, 38)
         style = Paint.Style.FILL
     }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -92,6 +110,11 @@ class HudOverlayView(
     }
     private val brightGoldBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(255, 224, 118)
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+    }
+    private val crimsonBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(245, 76, 62)
         style = Paint.Style.STROKE
         strokeWidth = 4.5f
     }
@@ -223,8 +246,8 @@ class HudOverlayView(
         titleQuickMuteRect.set(wf - 20f - qSize, 18f, wf - 20f, 18f + qSize)
 
         // Title Screen 4-Sea live preview cards (lower-mid strip)
-        val stripMargin = wf * 0.06f
-        val cardGap = wf * 0.016f
+        val stripMargin = wf * 0.05f
+        val cardGap = wf * 0.015f
         val cardW = (wf - stripMargin * 2f - cardGap * 3f) / 4f
         val cardTop = hf * 0.56f
         val cardBot = hf * 0.715f
@@ -244,6 +267,49 @@ class HudOverlayView(
         titlePlayRect.set(centerX - playW * 0.5f, dockTop, centerX + playW * 0.5f, dockBot)
         titleAudioRect.set(titlePlayRect.left - dockGap - sideW, dockTop + unit * 0.012f, titlePlayRect.left - dockGap, dockBot - unit * 0.012f)
         titleControlsRect.set(titlePlayRect.right + dockGap, dockTop + unit * 0.012f, titlePlayRect.right + dockGap + sideW, dockBot - unit * 0.012f)
+
+        // Turn-based Fortress Battle HUD layout
+        val bBtnW = wf * 0.25f
+        val bBtnGap = wf * 0.024f
+        val bTotalW = bBtnW * 3 + bBtnGap * 2
+        val bStartX = (wf - bTotalW) * 0.5f
+        val bTop = hf * 0.80f
+        val bBot = hf * 0.955f
+        battleAttackRect.set(bStartX, bTop, bStartX + bBtnW, bBot)
+        battleSpecialRect.set(bStartX + bBtnW + bBtnGap, bTop, bStartX + bBtnW * 2 + bBtnGap, bBot)
+        battleDefendRect.set(bStartX + (bBtnW + bBtnGap) * 2, bTop, bStartX + bTotalW, bBot)
+
+        val eCardW = wf * 0.225f
+        val eCardH = hf * 0.132f
+        val eCardGap = hf * 0.016f
+        val eStartY = hf * 0.185f
+        for (i in 0 until 4) {
+            val ey = eStartY + i * (eCardH + eCardGap)
+            battleEnemyRects[i].set(wf - 18f - eCardW, ey, wf - 18f, ey + eCardH)
+        }
+
+        // Port Upgrade / Recruit layout
+        val colMargin = wf * 0.045f
+        val colGap = wf * 0.03f
+        val colW = (wf - colMargin * 2f - colGap) * 0.5f
+        val leftColX = colMargin
+        val rightColX = colMargin + colW + colGap
+        val listTop = hf * 0.205f
+        val rowH = hf * 0.125f
+        val rowGap = hf * 0.018f
+        for (i in 0 until 3) {
+            val ry = listTop + i * (rowH + rowGap)
+            portRecruitRects[i].set(leftColX, ry, leftColX + colW, ry + rowH)
+        }
+        val trainY = listTop + 3 * (rowH + rowGap)
+        portTrainRect.set(leftColX, trainY, leftColX + colW, trainY + rowH)
+
+        for (i in 0 until 4) {
+            val uy = listTop + i * (rowH + rowGap)
+            portUpgradeRects[i].set(rightColX, uy, rightColX + colW, uy + rowH)
+        }
+        val sailW = wf * 0.36f
+        portSailRect.set(centerX - sailW * 0.5f, hf * 0.825f, centerX + sailW * 0.5f, hf * 0.955f)
 
         // Victory / Game Over dual action buttons
         val endW = wf * 0.27f
@@ -309,6 +375,77 @@ class HudOverlayView(
                     if (skillCardRects[i].contains(x, y)) {
                         onChooseSkill(i)
                         break
+                    }
+                }
+            }
+            return true
+        }
+
+        if (hud.phase == GamePhase.FORTRESS_BATTLE) {
+            clearActiveControls()
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                when {
+                    titleQuickMuteRect.contains(x, y) -> {
+                        onToggleQuickMute()
+                        return true
+                    }
+                    battleAttackRect.contains(x, y) -> {
+                        onBattleAction(TurnAction.ATTACK)
+                        return true
+                    }
+                    battleSpecialRect.contains(x, y) -> {
+                        onBattleAction(TurnAction.SPECIAL)
+                        return true
+                    }
+                    battleDefendRect.contains(x, y) -> {
+                        onBattleAction(TurnAction.DEFEND)
+                        return true
+                    }
+                    else -> {
+                        val enemyCount = hud.battle?.enemies?.size ?: 0
+                        for (i in 0 until min(enemyCount, 4)) {
+                            if (battleEnemyRects[i].contains(x, y)) {
+                                onSelectBattleTarget(i)
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+            return true
+        }
+
+        if (hud.phase == GamePhase.PORT_UPGRADE) {
+            clearActiveControls()
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                when {
+                    titleQuickMuteRect.contains(x, y) -> {
+                        onToggleQuickMute()
+                        return true
+                    }
+                    portSailRect.contains(x, y) -> {
+                        onProceedFromPort()
+                        return true
+                    }
+                    portTrainRect.contains(x, y) -> {
+                        onBuyCrewTraining()
+                        return true
+                    }
+                    else -> {
+                        val recruitsCount = hud.port?.recruits?.size ?: 0
+                        for (i in 0 until min(recruitsCount, 3)) {
+                            if (portRecruitRects[i].contains(x, y)) {
+                                onBuyRecruit(i)
+                                return true
+                            }
+                        }
+                        val upgCount = hud.port?.shipUpgrades?.size ?: 0
+                        for (i in 0 until min(upgCount, 4)) {
+                            if (portUpgradeRects[i].contains(x, y)) {
+                                onBuyShipUpgrade(i)
+                                return true
+                            }
+                        }
                     }
                 }
             }
@@ -437,60 +574,68 @@ class HudOverlayView(
         val h = height.toFloat()
         val unit = min(w, h)
 
-        if (hud.phase == GamePhase.TITLE) {
-            drawTitleScreen(canvas, w, h, unit)
-            return
+        when (hud.phase) {
+            GamePhase.TITLE -> {
+                drawTitleScreen(canvas, w, h, unit)
+                return
+            }
+            GamePhase.FORTRESS_BATTLE -> {
+                drawFortressBattleHud(canvas, w, h, unit)
+                return
+            }
+            GamePhase.PORT_UPGRADE -> {
+                drawPortUpgradeScreen(canvas, w, h, unit)
+                return
+            }
+            GamePhase.GAME_OVER -> {
+                drawEndScreen(
+                    canvas, w, h, unit,
+                    title = "NAUFRÁGIO!",
+                    subtitle = "A EXPEDIÇÃO CAIU NO MAR",
+                    lines = listOf(
+                        "PONTUAÇÃO FINAL: ${hud.score}   •   OURO: ${hud.gold}",
+                        "NÍVEL ALCANÇADO: ${hud.levelIndex} / ${hud.totalLevels} (${hud.levelName})"
+                    ),
+                    primaryText = "⚓ TENTAR DE NOVO"
+                )
+                return
+            }
+            GamePhase.VICTORY -> {
+                drawEndScreen(
+                    canvas, w, h, unit,
+                    title = "REI DOS SETE MARES!",
+                    subtitle = "TODAS AS FORTALEZAS CONQUISTADAS",
+                    lines = listOf(
+                        "PONTUAÇÃO TOTAL: ${hud.score}   •   OURO: ${hud.gold}",
+                        "Jojo e a sua tripulação conquistaram todas as fortalezas!"
+                    ),
+                    primaryText = "⚓ NOVA CAMPANHA"
+                )
+                return
+            }
+            else -> Unit
         }
 
-        if (hud.phase == GamePhase.GAME_OVER) {
-            drawEndScreen(
-                canvas, w, h, unit,
-                title = "NAUFRÁGIO!",
-                subtitle = "O TEU NAVIO FOI AO FUNDO",
-                lines = listOf(
-                    "PONTUAÇÃO FINAL: ${hud.score}   •   OURO: ${hud.gold}",
-                    "NÍVEL ALCANÇADO: ${hud.levelIndex} / ${hud.totalLevels} (${hud.levelName})"
-                ),
-                primaryText = "⚓ TENTAR DE NOVO"
-            )
-            return
-        }
-
-        if (hud.phase == GamePhase.VICTORY) {
-            drawEndScreen(
-                canvas, w, h, unit,
-                title = "REI DOS SETE MARES!",
-                subtitle = "TODOS OS CENÁRIOS CONQUISTADOS",
-                lines = listOf(
-                    "PONTUAÇÃO TOTAL: ${hud.score}   •   OURO: ${hud.gold}",
-                    "Derrotaste a frota pirata, as fortalezas, os monstros e o Almirante!"
-                ),
-                primaryText = "⚓ NOVA CAMPANHA"
-            )
-            return
-        }
-
-        // Top-left HUD panel: Hull bar, XP bar, Captain level, Gold, Score
+        // Top-left HUD panel: Hull bar, XP bar, Captain level, Crew count, Gold, Score
         val topH = unit * 0.175f
-        val topW = w * 0.34f
+        val topW = w * 0.36f
         val topRect = RectF(18f, 14f, 18f + topW, 14f + topH)
         canvas.drawRoundRect(topRect, 14f, 14f, panelPaint)
         canvas.drawRoundRect(topRect, 14f, 14f, borderPaint)
 
-        subTextPaint.textSize = unit * 0.030f
+        subTextPaint.textSize = unit * 0.028f
         subTextPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(
             "NV ${hud.levelIndex}: ${hud.levelName}",
             topRect.left + 16f,
-            topRect.top + unit * 0.042f,
+            topRect.top + unit * 0.040f,
             subTextPaint
         )
 
-        // Hull HP Bar
         val barLeft = topRect.left + 16f
-        val barTop = topRect.top + unit * 0.056f
+        val barTop = topRect.top + unit * 0.054f
         val barRight = topRect.right - 16f
-        val barBot = barTop + unit * 0.032f
+        val barBot = barTop + unit * 0.031f
         val hpFrac = (hud.hp / hud.maxHp).coerceIn(0f, 1f)
         canvas.drawRoundRect(RectF(barLeft, barTop, barRight, barBot), 6f, 6f, hpBgPaint)
         hpFillPaint.color = when {
@@ -503,7 +648,6 @@ class HudOverlayView(
             6f, 6f, hpFillPaint
         )
 
-        // XP bar
         val xpTop = barBot + unit * 0.008f
         val xpBot = xpTop + unit * 0.014f
         val xpFrac = (hud.xp.toFloat() / hud.xpNext.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -511,26 +655,26 @@ class HudOverlayView(
         hpFillPaint.color = Color.rgb(86, 156, 255)
         canvas.drawRoundRect(RectF(barLeft, xpTop, barLeft + (barRight - barLeft) * xpFrac, xpBot), 4f, 4f, hpFillPaint)
 
-        textPaint.textSize = unit * 0.025f
+        textPaint.textSize = unit * 0.024f
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(
-            "CAP.${hud.playerLevel}  OURO ${hud.gold}  PTS ${hud.score}  ALVOS ${hud.enemiesRemaining}",
+            "CAP.${hud.playerLevel}  👥${hud.crewCount}/${hud.crewMax}  🪙${hud.gold}  PTS ${hud.score}",
             topRect.left + 16f,
-            topRect.bottom - unit * 0.018f,
+            topRect.bottom - unit * 0.016f,
             textPaint
         )
 
         // Compact In-Game Audio Controls right under the top-left panel
         drawHudAudioButtons(canvas, unit)
 
-        // Top-right Architectural Minimap
+        // Top-right 1942 Vertical Rectangular Radar Minimap
         drawMinimap(canvas, w, unit)
 
-        // Top-center Mission Objective + Boss HP Bar
+        // Top-center Mission Objective + Docking Progress + Boss HP Bar
         if (hud.objectiveText.isNotEmpty()) {
-            subTextPaint.textSize = unit * 0.024f
+            subTextPaint.textSize = unit * 0.023f
             subTextPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = unit * 0.030f
+            textPaint.textSize = unit * 0.028f
             textPaint.textAlign = Paint.Align.CENTER
             val objW = maxOf(
                 textPaint.measureText(hud.objectiveText),
@@ -542,36 +686,47 @@ class HudOverlayView(
             val objRect = RectF(ox - objW * 0.5f, oy, ox + objW * 0.5f, oy + objH)
             canvas.drawRoundRect(objRect, 12f, 12f, panelPaint)
             canvas.drawRoundRect(objRect, 12f, 12f, borderPaint)
-            canvas.drawText(hud.biomeName, ox, oy + unit * 0.032f, subTextPaint)
-            canvas.drawText(hud.objectiveText, ox, oy + unit * 0.068f, textPaint)
+            canvas.drawText(hud.biomeName, ox, oy + unit * 0.031f, subTextPaint)
+            canvas.drawText(hud.objectiveText, ox, oy + unit * 0.066f, textPaint)
+
+            var nextTop = objRect.bottom + 8f
+            if (hud.dockProgress > 0.01f) {
+                val dw = w * 0.30f
+                val dh = unit * 0.026f
+                val dx = ox - dw * 0.5f
+                canvas.drawRoundRect(RectF(dx, nextTop, dx + dw, nextTop + dh), 6f, 6f, hpBgPaint)
+                hpFillPaint.color = Color.rgb(245, 202, 58)
+                canvas.drawRoundRect(RectF(dx, nextTop, dx + dw * hud.dockProgress.coerceIn(0f, 1f), nextTop + dh), 6f, 6f, hpFillPaint)
+                canvas.drawRoundRect(RectF(dx, nextTop, dx + dw, nextTop + dh), 6f, 6f, borderPaint)
+                nextTop += dh + 8f
+            }
 
             if (hud.bossMaxHp > 0f && hud.bossHp > 0f) {
                 val bw = w * 0.36f
                 val bh = unit * 0.032f
                 val bx = ox - bw * 0.5f
-                val by = objRect.bottom + 8f
-                canvas.drawRoundRect(RectF(bx, by, bx + bw, by + bh), 6f, 6f, hpBgPaint)
+                canvas.drawRoundRect(RectF(bx, nextTop, bx + bw, nextTop + bh), 6f, 6f, hpBgPaint)
                 hpFillPaint.color = Color.rgb(220, 48, 48)
                 val frac = (hud.bossHp / hud.bossMaxHp).coerceIn(0f, 1f)
-                canvas.drawRoundRect(RectF(bx, by, bx + bw * frac, by + bh), 6f, 6f, hpFillPaint)
-                canvas.drawRoundRect(RectF(bx, by, bx + bw, by + bh), 6f, 6f, borderPaint)
+                canvas.drawRoundRect(RectF(bx, nextTop, bx + bw * frac, nextTop + bh), 6f, 6f, hpFillPaint)
+                canvas.drawRoundRect(RectF(bx, nextTop, bx + bw, nextTop + bh), 6f, 6f, borderPaint)
                 textPaint.textSize = unit * 0.022f
-                canvas.drawText(hud.bossName, ox, by + bh * 0.78f, textPaint)
+                canvas.drawText(hud.bossName, ox, nextTop + bh * 0.78f, textPaint)
             }
         }
 
-        // Center status banner (positioned cleanly below objective panel)
+        // Center status banner
         if (hud.statusBannerTimer > 0f && hud.statusBanner.isNotEmpty()) {
-            textPaint.textSize = unit * 0.038f
+            textPaint.textSize = unit * 0.036f
             textPaint.textAlign = Paint.Align.CENTER
             val bw = textPaint.measureText(hud.statusBanner) + 44f
-            val bh = unit * 0.068f
+            val bh = unit * 0.066f
             val bx = w * 0.5f
-            val by = unit * 0.18f
+            val by = unit * 0.22f
             val bRect = RectF(bx - bw * 0.5f, by - bh * 0.5f, bx + bw * 0.5f, by + bh * 0.5f)
             canvas.drawRoundRect(bRect, 12f, 12f, panelPaint)
             canvas.drawRoundRect(bRect, 12f, 12f, borderPaint)
-            canvas.drawText(hud.statusBanner, bx, by + unit * 0.013f, textPaint)
+            canvas.drawText(hud.statusBanner, bx, by + unit * 0.012f, textPaint)
         }
 
         // Virtual Joystick (bottom-left)
@@ -620,100 +775,80 @@ class HudOverlayView(
     }
 
     /**
-     * Scenic, clutter-free Title Screen that showcases the live 3D ocean, ship, lighthouse,
-     * bridges, and islands in the center while framing the hero crest & controls at top & bottom.
+     * Scenic Title Screen showcasing Jojo Overboard over the live 3D 1942 sea corridor.
      */
     private fun drawTitleScreen(canvas: Canvas, w: Float, h: Float, unit: Float) {
         val t = hud.worldTime
         val audible = audioState.isAudible()
 
-        // 1. Cinematic top & bottom gradient scrims (center stays wide open for the live 3D world!)
         vignettePaint.shader = topScrimShader
         canvas.drawRect(0f, 0f, w, h * 0.36f, vignettePaint)
         vignettePaint.shader = bottomScrimShader
         canvas.drawRect(0f, h * 0.50f, w, h, vignettePaint)
         vignettePaint.shader = null
 
-        // 2. Animated Golden Ship's Helm / Compass Crest behind the title
         drawNauticalHelm(canvas, w * 0.5f, h * 0.19f, unit * 0.135f, t * 7f)
 
-        // 3. Layered Metallic Gold Title "OVERBOARD 3D"
         val titleY = h * 0.245f
-        val titleSize = unit * 0.125f
+        val titleSize = min(unit * 0.115f, w * 0.088f)
         titleShadowPaint.textSize = titleSize
         titleStrokePaint.textSize = titleSize
         titleFillPaint.textSize = titleSize
         titleFillPaint.shader = titleGoldShader
 
-        canvas.drawText("OVERBOARD 3D", w * 0.5f + 5f, titleY + 7f, titleShadowPaint)
-        canvas.drawText("OVERBOARD 3D", w * 0.5f, titleY, titleStrokePaint)
-        canvas.drawText("OVERBOARD 3D", w * 0.5f, titleY, titleFillPaint)
+        canvas.drawText("JOJO OVERBOARD", w * 0.5f + 5f, titleY + 7f, titleShadowPaint)
+        canvas.drawText("JOJO OVERBOARD", w * 0.5f, titleY, titleStrokePaint)
+        canvas.drawText("JOJO OVERBOARD", w * 0.5f, titleY, titleFillPaint)
         titleFillPaint.shader = null
 
-        // Ornamental golden divider + ribbon subtitle
         val divY = titleY + unit * 0.032f
-        val halfDiv = w * 0.22f
+        val halfDiv = w * 0.28f
         emblemPaint.color = Color.argb(210, 232, 188, 84)
         emblemPaint.strokeWidth = 2.5f
-        canvas.drawLine(w * 0.5f - halfDiv, divY, w * 0.5f - unit * 0.22f, divY, emblemPaint)
-        canvas.drawLine(w * 0.5f + unit * 0.22f, divY, w * 0.5f + halfDiv, divY, emblemPaint)
+        canvas.drawLine(w * 0.5f - halfDiv, divY, w * 0.5f - unit * 0.26f, divY, emblemPaint)
+        canvas.drawLine(w * 0.5f + unit * 0.26f, divY, w * 0.5f + halfDiv, divY, emblemPaint)
 
         subTextPaint.textAlign = Paint.Align.CENTER
-        subTextPaint.textSize = unit * 0.032f
-        canvas.drawText("★  AVENTURA NAVAL EM ALTO MAR  ★", w * 0.5f, divY + unit * 0.011f, subTextPaint)
+        subTextPaint.textSize = unit * 0.030f
+        canvas.drawText("★  ARCADE NAVAL 1942 • ASSALTO À FORTALEZA  ★", w * 0.5f, divY + unit * 0.011f, subTextPaint)
 
-        // 4. Top-Right Quick Mute Toggle
-        btnFillPaint.color = if (audible) Color.argb(185, 16, 40, 66) else Color.argb(200, 138, 34, 28)
-        canvas.drawRoundRect(titleQuickMuteRect, 14f, 14f, btnFillPaint)
-        canvas.drawRoundRect(titleQuickMuteRect, 14f, 14f, borderPaint)
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = unit * 0.044f
-        canvas.drawText(
-            if (audible) "🔊" else "🔇",
-            titleQuickMuteRect.centerX(),
-            titleQuickMuteRect.centerY() + unit * 0.016f,
-            textPaint
-        )
+        // Top-Right Quick Mute Toggle
+        drawQuickMuteIcon(canvas, unit)
 
-        // 5. Interactive 4-Sea Live Preview Cards
         subTextPaint.textAlign = Paint.Align.CENTER
         subTextPaint.textSize = unit * 0.025f
-        canvas.drawText("ESCOLHE O MAR PARA EXPLORAR E ZARPAR", w * 0.5f, h * 0.538f, subTextPaint)
+        canvas.drawText("ESCOLHE A ROTA PARA NAVEGAR E INVADIR A FORTALEZA", w * 0.5f, h * 0.538f, subTextPaint)
 
         val stageMeta = listOf(
-            Triple("I • TROPICAL", "CAÇA AO TESOURO", Color.rgb(42, 186, 178)),
-            Triple("II • TEMPESTADE", "SOBREVIVÊNCIA", Color.rgb(88, 136, 224)),
-            Triple("III • VULCÂNICO", "5 FORTALEZAS", Color.rgb(232, 102, 42)),
-            Triple("IV • ÁRTICO", "FROTA ALMIRANTE", Color.rgb(122, 210, 242))
+            Triple("I • TROPICAL", "FORTE DA BAÍA", Color.rgb(42, 186, 178)),
+            Triple("II • TEMPESTADE", "BASTIÃO TEMPESTADE", Color.rgb(88, 136, 224)),
+            Triple("III • VULCÂNICO", "CIDADELA MAGMA", Color.rgb(232, 102, 42)),
+            Triple("IV • ÁRTICO", "FORTALEZA GLACIAL", Color.rgb(122, 210, 242))
         )
 
         for (i in 0 until 4) {
             val r = titleLevelCardRects[i]
             val selected = (selectedStartLevel == i + 1)
-            val (seaTitle, seaMission, accent) = stageMeta[i]
+            val (seaTitle, seaFortress, accent) = stageMeta[i]
 
             btnFillPaint.color = if (selected) Color.argb(230, 18, 42, 70) else Color.argb(165, 10, 22, 38)
             canvas.drawRoundRect(r, 14f, 14f, btnFillPaint)
 
-            // Colored biome top accent bar
             btnFillPaint.color = accent
             canvas.drawRoundRect(RectF(r.left + 8f, r.top + 6f, r.right - 8f, r.top + 13f), 4f, 4f, btnFillPaint)
-
             canvas.drawRoundRect(r, 14f, 14f, if (selected) brightGoldBorderPaint else borderPaint)
 
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = unit * 0.029f
+            textPaint.textSize = unit * 0.028f
             canvas.drawText(seaTitle, r.centerX(), r.centerY() - unit * 0.004f, textPaint)
 
             subTextPaint.textAlign = Paint.Align.CENTER
-            subTextPaint.textSize = unit * 0.022f
-            canvas.drawText(seaMission, r.centerX(), r.centerY() + unit * 0.032f, subTextPaint)
+            subTextPaint.textSize = unit * 0.021f
+            canvas.drawText(seaFortress, r.centerX(), r.centerY() + unit * 0.032f, subTextPaint)
         }
 
-        // 6. Bottom Action Dock: [ 🔊 ÁUDIO ]   [ ⚓ ZARPAR! ]   [ ❓ CONTROLOS ]
+        // Bottom dock
         val pulse = 0.5f + 0.5f * sin(t * 3.8f)
-
-        // Left: Audio Settings button with live status
         gradBtnPaint.shader = navyBtnShader
         canvas.drawRoundRect(titleAudioRect, 16f, 16f, gradBtnPaint)
         canvas.drawRoundRect(titleAudioRect, 16f, 16f, borderPaint)
@@ -734,7 +869,6 @@ class HudOverlayView(
         }
         canvas.drawText(volSummary, titleAudioRect.centerX(), titleAudioRect.centerY() + unit * 0.029f, subTextPaint)
 
-        // Center Hero CTA: ⚓ ZARPAR! with subtle golden breathing glow
         val glowExpand = 4f + pulse * 5f
         emblemPaint.color = Color.argb((65 + pulse * 85).toInt(), 255, 212, 92)
         emblemPaint.strokeWidth = 5f
@@ -754,7 +888,6 @@ class HudOverlayView(
         textPaint.textSize = unit * 0.048f
         canvas.drawText("⚓  ZARPAR!", titlePlayRect.centerX(), titlePlayRect.centerY() + unit * 0.017f, textPaint)
 
-        // Right: Captain's Manual / Controls
         gradBtnPaint.shader = navyBtnShader
         canvas.drawRoundRect(titleControlsRect, 16f, 16f, gradBtnPaint)
         canvas.drawRoundRect(titleControlsRect, 16f, 16f, borderPaint)
@@ -764,16 +897,306 @@ class HudOverlayView(
         subTextPaint.textAlign = Paint.Align.CENTER
         subTextPaint.textSize = unit * 0.021f
         canvas.drawText("MANUAL DO CAPITÃO", titleControlsRect.centerX(), titleControlsRect.centerY() + unit * 0.029f, subTextPaint)
-
         gradBtnPaint.shader = null
 
-        // Subtle version badge bottom-right
         subTextPaint.textAlign = Paint.Align.RIGHT
         subTextPaint.textSize = unit * 0.022f
         canvas.drawText(versionLabel, w - 18f, h - 12f, subTextPaint)
     }
 
-    /** Draws a stylized rotating golden ship's wheel / compass emblem behind the title. */
+    /**
+     * Turn-based 3D Fortress Battle overlay:
+     * - Top header with Fortress Name, Turn #, Phase, and Combat Log
+     * - Left side Crew Roster cards (HP bar, Energy pips, Guard & Active turn glow)
+     * - Right side Tappable Enemy cards (HP bar, BOSS tag, Stunned indicator, Crimson target ring)
+     * - Bottom 3 large action buttons: ATTACK, SPECIAL (2⚡), DEFEND
+     */
+    private fun drawFortressBattleHud(canvas: Canvas, w: Float, h: Float, unit: Float) {
+        val b = hud.battle ?: return
+
+        // Top header bar
+        val hdrW = w * 0.72f
+        val hdrRect = RectF(w * 0.5f - hdrW * 0.5f, 14f, w * 0.5f + hdrW * 0.5f, 14f + unit * 0.132f)
+        canvas.drawRoundRect(hdrRect, 14f, 14f, panelPaint)
+        canvas.drawRoundRect(hdrRect, 14f, 14f, brightGoldBorderPaint)
+
+        subTextPaint.textAlign = Paint.Align.CENTER
+        subTextPaint.textSize = unit * 0.026f
+        val phaseLabel = when (b.turnPhase) {
+            BattleTurnPhase.PLAYER_INPUT -> "VEZ DA TRIPULAÇÃO"
+            BattleTurnPhase.ANIMATING_PLAYER -> "A EXECUTAR AÇÃO..."
+            BattleTurnPhase.ENEMY_TURN -> "TURNO DA GUARNIÇÃO INIMIGA!"
+            BattleTurnPhase.VICTORY_DELAY -> "VITÓRIA NA FORTALEZA!"
+            BattleTurnPhase.DEFEAT_DELAY -> "DERROTA..."
+        }
+        canvas.drawText(
+            "⚔ ${b.fortressName}  •  TURNO ${b.turnNumber}  •  $phaseLabel",
+            w * 0.5f,
+            hdrRect.top + unit * 0.044f,
+            subTextPaint
+        )
+
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = unit * 0.030f
+        canvas.drawText(b.combatLog, w * 0.5f, hdrRect.bottom - unit * 0.026f, textPaint)
+
+        drawQuickMuteIcon(canvas, unit)
+
+        // Left side: Crew Roster cards
+        val cW = w * 0.225f
+        val cH = h * 0.112f
+        val cGap = h * 0.012f
+        val cStartY = h * 0.185f
+        for ((idx, c) in b.crew.withIndex()) {
+            val cy = cStartY + idx * (cH + cGap)
+            val r = RectF(18f, cy, 18f + cW, cy + cH)
+            btnFillPaint.color = when {
+                c.hp <= 0 -> Color.argb(140, 38, 16, 16)
+                c.isActive -> Color.argb(230, 26, 56, 88)
+                else -> Color.argb(185, 10, 22, 38)
+            }
+            canvas.drawRoundRect(r, 12f, 12f, btnFillPaint)
+            canvas.drawRoundRect(r, 12f, 12f, if (c.isActive) brightGoldBorderPaint else borderPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = unit * 0.025f
+            val statusTag = if (c.hp <= 0) " [KO]" else if (c.guarding) " 🛡" else ""
+            canvas.drawText("${c.name}$statusTag", r.left + 12f, r.top + unit * 0.034f, textPaint)
+
+            // HP bar
+            val bLeft = r.left + 12f
+            val bRight = r.right - 12f
+            val bTop = r.top + unit * 0.044f
+            val bBot = bTop + unit * 0.019f
+            canvas.drawRoundRect(RectF(bLeft, bTop, bRight, bBot), 4f, 4f, hpBgPaint)
+            hpFillPaint.color = Color.rgb(46, 204, 113)
+            val frac = (c.hp.toFloat() / c.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+            canvas.drawRoundRect(RectF(bLeft, bTop, bLeft + (bRight - bLeft) * frac, bBot), 4f, 4f, hpFillPaint)
+
+            subTextPaint.textAlign = Paint.Align.LEFT
+            subTextPaint.textSize = unit * 0.021f
+            val bolts = "⚡".repeat(c.energy) + "·".repeat((c.maxEnergy - c.energy).coerceAtLeast(0))
+            canvas.drawText("HP ${c.hp}/${c.maxHp}  $bolts", r.left + 12f, r.bottom - unit * 0.012f, subTextPaint)
+        }
+
+        // Right side: Tappable Enemy Target cards
+        for ((idx, e) in b.enemies.withIndex().take(4)) {
+            val r = battleEnemyRects[idx]
+            val alive = e.hp > 0
+            btnFillPaint.color = when {
+                !alive -> Color.argb(120, 30, 14, 14)
+                e.isSelected -> Color.argb(230, 74, 22, 26)
+                else -> Color.argb(185, 10, 22, 38)
+            }
+            canvas.drawRoundRect(r, 12f, 12f, btnFillPaint)
+            canvas.drawRoundRect(r, 12f, 12f, if (e.isSelected && alive) crimsonBorderPaint else borderPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = unit * 0.024f
+            val tag = if (!alive) " [KO]" else if (e.stunned) " 💫" else if (e.archetype.isBoss) " 👑" else ""
+            canvas.drawText("${e.name}$tag", r.left + 12f, r.top + unit * 0.036f, textPaint)
+
+            val bLeft = r.left + 12f
+            val bRight = r.right - 12f
+            val bTop = r.top + unit * 0.048f
+            val bBot = bTop + unit * 0.020f
+            canvas.drawRoundRect(RectF(bLeft, bTop, bRight, bBot), 4f, 4f, hpBgPaint)
+            hpFillPaint.color = Color.rgb(231, 76, 60)
+            val frac = (e.hp.toFloat() / e.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+            canvas.drawRoundRect(RectF(bLeft, bTop, bLeft + (bRight - bLeft) * frac, bBot), 4f, 4f, hpFillPaint)
+
+            subTextPaint.textAlign = Paint.Align.LEFT
+            subTextPaint.textSize = unit * 0.021f
+            val targetHint = if (e.isSelected && alive) "ALVO SELECIONADO" else if (alive) "TOCA PARA MIRAR" else "DERROTADO"
+            canvas.drawText("${e.hp}/${e.maxHp} • $targetHint", r.left + 12f, r.bottom - unit * 0.013f, subTextPaint)
+        }
+
+        // Bottom Turn Action Buttons (enabled on PLAYER_INPUT)
+        val activeCrew = b.crew.getOrNull(b.activeCrewIndex)
+        val canInput = (b.turnPhase == BattleTurnPhase.PLAYER_INPUT && activeCrew != null)
+        val canSpecial = (canInput && (activeCrew?.energy ?: 0) >= 2)
+
+        drawActionButton(
+            canvas, battleAttackRect,
+            "⚔ ATACAR",
+            if (activeCrew != null) "ATQ ${activeCrew.atk} (+1⚡)" else "ATAQUE",
+            pressed = false,
+            baseColor = if (canInput) Color.argb(225, 186, 48, 36) else Color.argb(120, 42, 42, 48),
+            unit = unit
+        )
+        drawActionButton(
+            canvas, battleSpecialRect,
+            "★ ${activeCrew?.role?.specialNamePt ?: "ESPECIAL"}",
+            if (canSpecial) "CUSTA 2⚡ • PRONTO!" else "PRECISA DE 2⚡ (${activeCrew?.energy ?: 0}/2)",
+            pressed = false,
+            baseColor = if (canSpecial) Color.argb(230, 214, 114, 24) else Color.argb(120, 48, 44, 38),
+            unit = unit
+        )
+        drawActionButton(
+            canvas, battleDefendRect,
+            "🛡 DEFENDER",
+            "+1⚡ • CURA 12% • -50% DANO",
+            pressed = false,
+            baseColor = if (canInput) Color.argb(225, 28, 92, 148) else Color.argb(120, 38, 44, 52),
+            unit = unit
+        )
+    }
+
+    /**
+     * Post-Level Port Shipyard screen: spend Gold to recruit crew (up to 5),
+     * train the whole crew, and upgrade the ship before sailing to the next sea.
+     */
+    private fun drawPortUpgradeScreen(canvas: Canvas, w: Float, h: Float, unit: Float) {
+        val port = hud.port ?: return
+
+        // Dark backdrop tint over the docked 3D harbor view
+        btnFillPaint.color = Color.argb(150, 6, 14, 26)
+        canvas.drawRect(0f, 0f, w, h, btnFillPaint)
+
+        // Header bar
+        val hdrRect = RectF(w * 0.045f, 14f, w * 0.88f, 14f + unit * 0.135f)
+        canvas.drawRoundRect(hdrRect, 14f, 14f, panelPaint)
+        canvas.drawRoundRect(hdrRect, 14f, 14f, brightGoldBorderPaint)
+
+        subTextPaint.textAlign = Paint.Align.LEFT
+        subTextPaint.textSize = unit * 0.032f
+        canvas.drawText(
+            "⚓ PORTO SEGURO — NÍVEL ${port.completedLevel} CONQUISTADO!",
+            hdrRect.left + 18f,
+            hdrRect.top + unit * 0.048f,
+            subTextPaint
+        )
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textSize = unit * 0.028f
+        canvas.drawText(
+            "🪙 OURO DISPONÍVEL: ${hud.gold}     •     👥 TRIPULAÇÃO: ${port.crewCount}/${port.crewMax}",
+            hdrRect.left + 18f,
+            hdrRect.bottom - unit * 0.024f,
+            textPaint
+        )
+
+        drawQuickMuteIcon(canvas, unit)
+
+        // Column headers
+        subTextPaint.textAlign = Paint.Align.LEFT
+        subTextPaint.textSize = unit * 0.027f
+        canvas.drawText("RECRUTAR & TREINAR TRIPULAÇÃO", portRecruitRects[0].left, h * 0.19f, subTextPaint)
+        canvas.drawText("MELHORAR O BARCO (ESTALEIRO)", portUpgradeRects[0].left, h * 0.19f, subTextPaint)
+
+        // Left Column: 3 Recruit offers
+        for ((idx, rec) in port.recruits.withIndex().take(3)) {
+            val r = portRecruitRects[idx]
+            val crewFull = port.crewCount >= port.crewMax
+            val affordable = hud.gold >= rec.cost && !rec.purchased && !crewFull
+            btnFillPaint.color = when {
+                rec.purchased -> Color.argb(190, 24, 68, 42)
+                affordable -> Color.argb(220, 18, 42, 70)
+                else -> Color.argb(175, 16, 24, 36)
+            }
+            canvas.drawRoundRect(r, 12f, 12f, btnFillPaint)
+            canvas.drawRoundRect(r, 12f, 12f, if (affordable) brightGoldBorderPaint else borderPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = unit * 0.026f
+            canvas.drawText("${rec.name} (${rec.role.labelPt})", r.left + 14f, r.top + unit * 0.036f, textPaint)
+
+            subTextPaint.textAlign = Paint.Align.LEFT
+            subTextPaint.textSize = unit * 0.021f
+            canvas.drawText(
+                "HP ${rec.maxHp} • ATQ ${rec.atk} • ★ ${rec.role.specialNamePt}",
+                r.left + 14f, r.bottom - unit * 0.016f, subTextPaint
+            )
+
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.textSize = unit * 0.025f
+            val badge = when {
+                rec.purchased -> "✓ RECRUTADO"
+                crewFull -> "LOTAÇÃO CHEIA"
+                else -> "🪙 ${rec.cost}"
+            }
+            canvas.drawText(badge, r.right - 14f, r.top + unit * 0.036f, textPaint)
+        }
+
+        // Left Column row 4: Crew Training
+        run {
+            val r = portTrainRect
+            val affordable = hud.gold >= port.crewTrainCost
+            btnFillPaint.color = if (affordable) Color.argb(220, 26, 62, 54) else Color.argb(175, 16, 24, 36)
+            canvas.drawRoundRect(r, 12f, 12f, btnFillPaint)
+            canvas.drawRoundRect(r, 12f, 12f, if (affordable) brightGoldBorderPaint else borderPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = unit * 0.026f
+            canvas.drawText("⚔ TREINAR TODA A TRIPULAÇÃO (Nv.${port.crewTrainCount + 1})", r.left + 14f, r.top + unit * 0.036f, textPaint)
+            subTextPaint.textAlign = Paint.Align.LEFT
+            subTextPaint.textSize = unit * 0.021f
+            canvas.drawText("+15 HP, +4 ATQ, +1 DEF para todos os ${port.crewCount} piratas", r.left + 14f, r.bottom - unit * 0.016f, subTextPaint)
+
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.textSize = unit * 0.025f
+            canvas.drawText("🪙 ${port.crewTrainCost}", r.right - 14f, r.top + unit * 0.036f, textPaint)
+        }
+
+        // Right Column: 4 Ship Upgrades
+        for ((idx, upg) in port.shipUpgrades.withIndex().take(4)) {
+            val r = portUpgradeRects[idx]
+            val maxed = upg.currentRank >= upg.maxRank
+            val affordable = hud.gold >= upg.cost && !upg.purchased && !maxed
+            btnFillPaint.color = when {
+                upg.purchased -> Color.argb(190, 24, 68, 42)
+                affordable -> Color.argb(220, 18, 42, 70)
+                else -> Color.argb(175, 16, 24, 36)
+            }
+            canvas.drawRoundRect(r, 12f, 12f, btnFillPaint)
+            canvas.drawRoundRect(r, 12f, 12f, if (affordable) brightGoldBorderPaint else borderPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = unit * 0.026f
+            canvas.drawText("${upg.skill.labelPt} (${upg.currentRank}/${upg.maxRank})", r.left + 14f, r.top + unit * 0.036f, textPaint)
+
+            subTextPaint.textAlign = Paint.Align.LEFT
+            subTextPaint.textSize = unit * 0.021f
+            canvas.drawText(upg.skill.descPt, r.left + 14f, r.bottom - unit * 0.016f, subTextPaint)
+
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.textSize = unit * 0.025f
+            val badge = when {
+                upg.purchased -> "✓ EQUIPADO"
+                maxed -> "MÁXIMO"
+                else -> "🪙 ${upg.cost}"
+            }
+            canvas.drawText(badge, r.right - 14f, r.top + unit * 0.036f, textPaint)
+        }
+
+        // Bottom Continue Button
+        btnFillPaint.color = Color.rgb(196, 52, 34)
+        canvas.drawRoundRect(portSailRect, 18f, 18f, btnFillPaint)
+        canvas.drawRoundRect(portSailRect, 18f, 18f, brightGoldBorderPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = unit * 0.036f
+        canvas.drawText(
+            "⚓ ZARPAR PARA O NÍVEL ${port.nextLevel} ▶",
+            portSailRect.centerX(),
+            portSailRect.centerY() + unit * 0.013f,
+            textPaint
+        )
+    }
+
+    private fun drawQuickMuteIcon(canvas: Canvas, unit: Float) {
+        val audible = audioState.isAudible()
+        btnFillPaint.color = if (audible) Color.argb(185, 16, 40, 66) else Color.argb(200, 138, 34, 28)
+        canvas.drawRoundRect(titleQuickMuteRect, 14f, 14f, btnFillPaint)
+        canvas.drawRoundRect(titleQuickMuteRect, 14f, 14f, borderPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = unit * 0.044f
+        canvas.drawText(
+            if (audible) "🔊" else "🔇",
+            titleQuickMuteRect.centerX(),
+            titleQuickMuteRect.centerY() + unit * 0.016f,
+            textPaint
+        )
+    }
+
     private fun drawNauticalHelm(canvas: Canvas, cx: Float, cy: Float, radius: Float, angleDeg: Float) {
         canvas.save()
         canvas.translate(cx, cy)
@@ -784,23 +1207,20 @@ class HudOverlayView(
         canvas.drawCircle(0f, 0f, radius * 0.72f, emblemPaint)
         canvas.drawCircle(0f, 0f, radius * 0.24f, emblemPaint)
 
-        // 8 wheel spokes with wooden handle tips
         emblemPaint.strokeWidth = 4f
         for (i in 0 until 8) {
             val a = (2.0 * PI * i / 8.0).toFloat()
-            val x1 = cos(a) * radius * 0.24f
-            val y1 = sin(a) * radius * 0.24f
-            val x2 = cos(a) * radius * 1.05f
-            val y2 = sin(a) * radius * 1.05f
-            canvas.drawLine(x1, y1, x2, y2, emblemPaint)
+            canvas.drawLine(
+                cos(a) * radius * 0.24f, sin(a) * radius * 0.24f,
+                cos(a) * radius * 1.05f, sin(a) * radius * 1.05f,
+                emblemPaint
+            )
         }
         canvas.restore()
     }
 
-    /** Compact in-game Quick Mute + Audio Settings pills beneath the top-left HUD bar. */
     private fun drawHudAudioButtons(canvas: Canvas, unit: Float) {
         val audible = audioState.isAudible()
-
         btnFillPaint.color = if (audible) Color.argb(175, 14, 34, 56) else Color.argb(195, 148, 36, 30)
         canvas.drawRoundRect(hudMuteRect, 11f, 11f, btnFillPaint)
         canvas.drawRoundRect(hudMuteRect, 11f, 11f, borderPaint)
@@ -888,36 +1308,48 @@ class HudOverlayView(
         canvas.drawRoundRect(rect, 18f, 18f, borderPaint)
 
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = unit * 0.030f
+        textPaint.textSize = unit * 0.028f
         canvas.drawText(title, rect.centerX(), rect.centerY() - unit * 0.004f, textPaint)
 
         subTextPaint.textAlign = Paint.Align.CENTER
-        subTextPaint.textSize = unit * 0.024f
-        canvas.drawText(subtitle, rect.centerX(), rect.centerY() + unit * 0.032f, subTextPaint)
+        subTextPaint.textSize = unit * 0.021f
+        canvas.drawText(subtitle, rect.centerX(), rect.centerY() + unit * 0.030f, subTextPaint)
     }
 
+    /**
+     * Vertical 1942-style rectangular radar minimap showing corridor coastlines, bridges,
+     * islands, barricades, ships, treasures, the golden Fortress at the top, and player heading.
+     */
     private fun drawMinimap(canvas: Canvas, w: Float, unit: Float) {
-        val mapSize = unit * 0.24f
-        val left = w - mapSize - 18f
+        val mapW = unit * 0.155f
+        val mapH = unit * 0.36f
+        val left = w - mapW - 18f
         val top = 14f
-        val rect = RectF(left, top, left + mapSize, top + mapSize)
+        val rect = RectF(left, top, left + mapW, top + mapH)
         canvas.drawRoundRect(rect, 12f, 12f, panelPaint)
         canvas.drawRoundRect(rect, 12f, 12f, borderPaint)
 
         canvas.save()
         canvas.clipRect(left + 4f, top + 4f, rect.right - 4f, rect.bottom - 4f)
 
+        val pad = 8f
+        val innerW = (mapW - pad * 2f).coerceAtLeast(10f)
+        val innerH = (mapH - pad * 2f).coerceAtLeast(10f)
+        val scaleX = innerW / (hud.arenaHalfX * 2f).coerceAtLeast(1f)
+        val zSpan = (hud.arenaMaxZ - hud.arenaMinZ).coerceAtLeast(1f)
+        val scaleZ = innerH / zSpan
         val cx = rect.centerX()
-        val cy = rect.centerY()
-        val scale = (mapSize * 0.45f) / hud.arenaHalfSize.coerceAtLeast(1f)
         val radToDeg = (180.0 / Math.PI).toFloat()
 
-        // 1. Sculpted coastlines, seawalls, wooden piers, navigable bridges & destructible barricades
+        fun toMapX(wx: Float): Float = cx - wx * scaleX
+        fun toMapY(wz: Float): Float = (rect.bottom - pad) - (wz - hud.arenaMinZ) * scaleZ
+
+        // 1. Coastlines, piers, bridges & barricades
         for (box in hud.minimapBoxes) {
-            val mx = cx - box.x * scale
-            val my = cy - box.z * scale
-            val hw = (box.halfW * scale).coerceAtLeast(1.8f)
-            val hl = (box.halfL * scale).coerceAtLeast(1.5f)
+            val mx = toMapX(box.x)
+            val my = toMapY(box.z)
+            val hw = (box.halfW * scaleX).coerceAtLeast(1.6f)
+            val hl = (box.halfL * scaleZ).coerceAtLeast(1.4f)
             blipPaint.color = when (box.kind) {
                 0 -> when (hud.biome) {
                     Biome.STORM -> Color.rgb(84, 96, 114)
@@ -936,7 +1368,13 @@ class HudOverlayView(
             canvas.restore()
         }
 
-        // 2. Islands, whirlpools, powder kegs, ships, towers, monsters & pickups
+        // 2. EndFortress golden castle icon at the north end
+        val fx = toMapX(hud.fortressX)
+        val fy = toMapY(hud.fortressZ)
+        blipPaint.color = Color.rgb(255, 208, 64)
+        canvas.drawRect(fx - 12f, fy - 4.5f, fx + 12f, fy + 4.5f, blipPaint)
+
+        // 3. Islands, whirlpools, powder kegs, ships, towers, monsters & pickups
         val islandColor = when (hud.biome) {
             Biome.TROPICAL -> Color.rgb(108, 166, 86)
             Biome.STORM -> Color.rgb(78, 92, 110)
@@ -944,52 +1382,52 @@ class HudOverlayView(
             Biome.ARCTIC -> Color.rgb(176, 224, 245)
         }
         for (b in hud.blips) {
-            val mx = cx - b.x * scale
-            val my = cy - b.z * scale
+            val mx = toMapX(b.x)
+            val my = toMapY(b.z)
             when (b.kind) {
                 0 -> {
                     blipPaint.color = islandColor
-                    val r = (b.radius * scale).coerceIn(3.5f, 12f)
+                    val r = (b.radius * scaleX).coerceIn(3.0f, 9.0f)
                     canvas.drawCircle(mx, my, r, blipPaint)
                 }
                 7 -> {
-                    val r = (b.radius * scale).coerceIn(4f, 10f)
+                    val r = (b.radius * scaleX).coerceIn(3.5f, 8.5f)
                     blipPaint.style = Paint.Style.STROKE
-                    blipPaint.strokeWidth = 2f
+                    blipPaint.strokeWidth = 1.8f
                     blipPaint.color = Color.rgb(92, 212, 248)
                     canvas.drawCircle(mx, my, r, blipPaint)
                     blipPaint.style = Paint.Style.FILL
                 }
                 6 -> {
                     blipPaint.color = Color.rgb(245, 92, 42)
-                    canvas.drawCircle(mx, my, 2.3f, blipPaint)
+                    canvas.drawCircle(mx, my, 1.9f, blipPaint)
                 }
-                1 -> { blipPaint.color = Color.rgb(235, 72, 62); canvas.drawCircle(mx, my, 3.8f, blipPaint) }
-                2 -> { blipPaint.color = Color.rgb(245, 166, 35); canvas.drawRect(mx - 3.6f, my - 3.6f, mx + 3.6f, my + 3.6f, blipPaint) }
-                3 -> { blipPaint.color = Color.rgb(198, 76, 232); canvas.drawCircle(mx, my, 4.8f, blipPaint) }
-                4 -> { blipPaint.color = Color.rgb(72, 224, 152); canvas.drawCircle(mx, my, 2.6f, blipPaint) }
+                1 -> { blipPaint.color = Color.rgb(235, 72, 62); canvas.drawCircle(mx, my, 3.0f, blipPaint) }
+                2 -> { blipPaint.color = Color.rgb(245, 166, 35); canvas.drawRect(mx - 2.6f, my - 2.6f, mx + 2.6f, my + 2.6f, blipPaint) }
+                3 -> { blipPaint.color = Color.rgb(198, 76, 232); canvas.drawCircle(mx, my, 3.6f, blipPaint) }
+                4 -> { blipPaint.color = Color.rgb(72, 224, 152); canvas.drawCircle(mx, my, 2.1f, blipPaint) }
                 5 -> {
                     blipPaint.color = Color.rgb(255, 215, 42)
                     canvas.save()
                     canvas.translate(mx, my)
                     canvas.rotate(45f)
-                    canvas.drawRect(-3.4f, -3.4f, 3.4f, 3.4f, blipPaint)
+                    canvas.drawRect(-2.6f, -2.6f, 2.6f, 2.6f, blipPaint)
                     canvas.restore()
                 }
             }
         }
 
-        // 3. Directional Player Ship indicator
-        val px = cx - hud.playerX * scale
-        val py = cy - hud.playerZ * scale
+        // 4. Directional Player Ship indicator
+        val px = toMapX(hud.playerX)
+        val py = toMapY(hud.playerZ)
         canvas.save()
         canvas.translate(px, py)
         canvas.rotate(-hud.playerYaw * radToDeg)
         val shipPath = Path().apply {
-            moveTo(0f, -6.5f)
-            lineTo(4.6f, 4.5f)
-            lineTo(0f, 2.2f)
-            lineTo(-4.6f, 4.5f)
+            moveTo(0f, -5.5f)
+            lineTo(3.8f, 3.8f)
+            lineTo(0f, 1.8f)
+            lineTo(-3.8f, 3.8f)
             close()
         }
         blipPaint.color = Color.WHITE

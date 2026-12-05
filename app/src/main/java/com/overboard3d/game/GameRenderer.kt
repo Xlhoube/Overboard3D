@@ -57,6 +57,11 @@ class GameRenderer(
     private lateinit var biomeIslandMeshes: Map<Biome, List<Mesh>>
     private lateinit var wallMeshes: Map<WallStyle, Mesh>
     private lateinit var archMeshes: Map<ArchStyle, Mesh>
+    private lateinit var endFortressMeshes: Map<Biome, Mesh>
+    private lateinit var courtyardMeshes: Map<Biome, Mesh>
+    private lateinit var crewRoleMeshes: Map<CrewRole, Mesh>
+    private lateinit var garrisonMeshes: Map<GarrisonArchetype, Mesh>
+    private lateinit var dockRingMesh: Mesh
     private lateinit var lighthouseMesh: Mesh
     private lateinit var lighthouseBeamMesh: Mesh
     private lateinit var harborVillageMesh: Mesh
@@ -260,6 +265,19 @@ class GameRenderer(
         archMeshes = ArchStyle.entries.associateWith { style ->
             MeshFactory.createSeaArch(style).also { it.upload() }
         }
+        endFortressMeshes = Biome.entries.associateWith { biome ->
+            MeshFactory.createEndFortress(biome).also { it.upload() }
+        }
+        courtyardMeshes = Biome.entries.associateWith { biome ->
+            MeshFactory.createFortressCourtyard(biome).also { it.upload() }
+        }
+        crewRoleMeshes = CrewRole.entries.associateWith { role ->
+            MeshFactory.createCrewFigure(role).also { it.upload() }
+        }
+        garrisonMeshes = GarrisonArchetype.entries.associateWith { arch ->
+            MeshFactory.createGarrisonFigure(arch).also { it.upload() }
+        }
+        dockRingMesh = MeshFactory.createDockRing().also { it.upload() }
         lighthouseMesh = MeshFactory.createLighthouse().also { it.upload() }
         lighthouseBeamMesh = MeshFactory.createLighthouseBeam().also { it.upload() }
         harborVillageMesh = MeshFactory.createHarborVillage().also { it.upload() }
@@ -313,52 +331,96 @@ class GameRenderer(
     }
 
     private fun renderScene(dt: Float) {
+        val isBattle = (world.phase == GamePhase.FORTRESS_BATTLE)
         var lightCx = 0f
-        var lightCz = -34f
+        var lightCz = 0f
 
-        if (world.phase == GamePhase.TITLE) {
-            // Sweeping cinematic showcase orbit tailored to whichever sea is previewed on the title screen
-            val (focusX, focusZ, orbitR, camH) = when (world.biome) {
-                Biome.TROPICAL -> listOf(0f, -44f, 42f, 22f)
-                Biome.STORM -> listOf(0f, -12f, 44f, 24f)
-                Biome.VOLCANIC -> listOf(0f, -14f, 48f, 26f)
-                Biome.ARCTIC -> listOf(0f, -26f, 48f, 25f)
+        when (world.phase) {
+            GamePhase.TITLE -> {
+                val (focusX, focusZ, orbitR, camH) = when (world.biome) {
+                    Biome.TROPICAL -> listOf(0f, 18f, 36f, 21f)
+                    Biome.STORM -> listOf(0f, 30f, 38f, 23f)
+                    Biome.VOLCANIC -> listOf(0f, 36f, 40f, 24f)
+                    Biome.ARCTIC -> listOf(0f, 28f, 40f, 23f)
+                }
+                val orbit = world.worldTime * 0.20f
+                camWorldX = focusX + sin(orbit) * orbitR
+                camWorldY = camH
+                camWorldZ = focusZ + cos(orbit) * orbitR
+                lightCx = focusX
+                lightCz = focusZ
+                Matrix.setLookAtM(
+                    viewMatrix, 0,
+                    camWorldX, camWorldY, camWorldZ,
+                    focusX, 2.2f, focusZ,
+                    0f, 1f, 0f
+                )
+                camX = focusX
+                camZ = focusZ
             }
-            val orbit = world.worldTime * 0.20f
-            camWorldX = focusX + sin(orbit) * orbitR
-            camWorldY = camH
-            camWorldZ = focusZ + cos(orbit) * orbitR
-            lightCx = focusX
-            lightCz = focusZ
-            Matrix.setLookAtM(
-                viewMatrix, 0,
-                camWorldX, camWorldY, camWorldZ,
-                focusX, 2.2f, focusZ,
-                0f, 1f, 0f
-            )
-            camX = focusX
-            camZ = focusZ
-        } else {
-            val targetX = world.player.x + Math3D.forwardX(world.player.yaw) * 2.5f
-            val targetZ = world.player.z + Math3D.forwardZ(world.player.yaw) * 2.5f
-            camX = Math3D.lerp(camX, targetX, (dt * 6f).coerceAtMost(1f))
-            camZ = Math3D.lerp(camZ, targetZ, (dt * 6f).coerceAtMost(1f))
 
-            val shakeX = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
-            val shakeZ = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
-            camWorldX = camX + shakeX; camWorldY = 28.5f; camWorldZ = camZ - 19.5f + shakeZ
-            lightCx = camX; lightCz = camZ + 2.0f
+            GamePhase.FORTRESS_BATTLE -> {
+                camX = 0f
+                camZ = 0f
+                camWorldX = 0f
+                camWorldY = 14.5f
+                camWorldZ = -18.5f
+                lightCx = 0f
+                lightCz = 1.0f
+                Matrix.setLookAtM(
+                    viewMatrix, 0,
+                    camWorldX, camWorldY, camWorldZ,
+                    0f, 2.0f, 0.5f,
+                    0f, 1f, 0f
+                )
+            }
 
-            Matrix.setLookAtM(
-                viewMatrix, 0,
-                camWorldX, camWorldY, camWorldZ,
-                camX, 0f, camZ + 2.0f,
-                0f, 1f, 0f
-            )
+            GamePhase.PORT_UPGRADE -> {
+                val fx = world.endFortress.dockX
+                val fz = world.endFortress.dockZ
+                val orbit = world.worldTime * 0.18f
+                camWorldX = fx + sin(orbit) * 28f
+                camWorldY = 18f
+                camWorldZ = fz - 12f + cos(orbit) * 16f
+                lightCx = fx
+                lightCz = fz + 6f
+                camX = fx
+                camZ = fz
+                Matrix.setLookAtM(
+                    viewMatrix, 0,
+                    camWorldX, camWorldY, camWorldZ,
+                    fx, 2.5f, fz + 8f,
+                    0f, 1f, 0f
+                )
+            }
+
+            else -> {
+                // 1942 Rectangular Sea Corridor Camera
+                val targetX = Math3D.clamp(world.player.x * 0.52f, -world.arenaHalfX * 0.35f, world.arenaHalfX * 0.35f)
+                val targetZ = Math3D.clamp(
+                    maxOf(world.scrollZ + 8f, world.player.z + 5f),
+                    world.arenaMinZ + 18f,
+                    world.endFortress.z - 14f
+                )
+                camX = Math3D.lerp(camX, targetX, (dt * 6f).coerceAtMost(1f))
+                camZ = Math3D.lerp(camZ, targetZ, (dt * 6f).coerceAtMost(1f))
+
+                val shakeX = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
+                val shakeZ = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
+                camWorldX = camX + shakeX; camWorldY = 29.5f; camWorldZ = camZ - 20.5f + shakeZ
+                lightCx = camX; lightCz = camZ + 2.0f
+
+                Matrix.setLookAtM(
+                    viewMatrix, 0,
+                    camWorldX, camWorldY, camWorldZ,
+                    camX, 0f, camZ + 2.0f,
+                    0f, 1f, 0f
+                )
+            }
         }
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        // Sun shadow map (wider bounds so bridges, lighthouses & coastal cliffs cast full crisp shadows)
+        // Sun shadow map
         val b = world.biome
         val sx = b.sunDir.x; val sy = b.sunDir.y; val sz = b.sunDir.z
         Matrix.setLookAtM(
@@ -367,7 +429,8 @@ class GameRenderer(
             lightCx, 0f, lightCz,
             0f, 1f, 0f
         )
-        Matrix.orthoM(lightProj, 0, -54f, 54f, -54f, 54f, 1f, 165f)
+        val shadowHalf = if (isBattle) 22f else 54f
+        Matrix.orthoM(lightProj, 0, -shadowHalf, shadowHalf, -shadowHalf, shadowHalf, 1f, 165f)
         Matrix.multiplyMM(lightVP, 0, lightProj, 0, lightView, 0)
 
         shadowPassActive = true
@@ -375,12 +438,11 @@ class GameRenderer(
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_BLEND)
         depthShader.use()
-        drawObjects(true)
+        if (isBattle) drawFortressBattleObjects(true) else drawObjects(true)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glEnable(GLES30.GL_BLEND)
         shadowPassActive = false
 
-        // Storm lightning flash brightens sky & sun dramatically
         val flash = world.stormFlash
         val fogRCur = (b.fogColor.x + flash * 0.45f).coerceAtMost(1f)
         val fogGCur = (b.fogColor.y + flash * 0.52f).coerceAtMost(1f)
@@ -389,13 +451,14 @@ class GameRenderer(
         val sunGCur = b.sunColor.y + flash * 0.90f
         val sunBCur = b.sunColor.z + flash * 1.05f
 
-        // Main pass (4x MSAA offscreen target)
         post.beginScene()
         GLES30.glClearColor(fogRCur, fogGCur, fogBCur, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         shadowMap.bind(1)
 
-        drawWater(fogRCur, fogGCur, fogBCur, sunRCur, sunGCur, sunBCur)
+        if (!isBattle) {
+            drawWater(fogRCur, fogGCur, fogBCur, sunRCur, sunGCur, sunBCur)
+        }
 
         solidShader.use()
         GLES30.glUniform3f(uSolidSunDir, b.sunDir.x, b.sunDir.y, b.sunDir.z)
@@ -409,9 +472,8 @@ class GameRenderer(
         GLES30.glUniform1f(uSolidFogEnd, 138f)
         GLES30.glUniform1f(uSolidAlpha, 1.0f)
         GLES30.glUniform1f(uSolidEmissive, 0f)
-        drawObjects(false)
+        if (isBattle) drawFortressBattleObjects(false) else drawObjects(false)
 
-        // Bloom + tone mapping + composite to screen
         post.endScene()
     }
 
@@ -449,6 +511,14 @@ class GameRenderer(
             Matrix.scaleM(modelMatrix, 0, a.spanHalf, 1f, 1f)
             val mesh = archMeshes[a.style] ?: continue
             if (shadow) drawDepth(mesh) else drawSolid(mesh, 0f)
+        }
+
+        // 3b. End-of-Corridor 3D Fortress & Docking Pier
+        val fortMesh = endFortressMeshes[world.biome]
+        if (fortMesh != null) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, world.endFortress.x, 0f, world.endFortress.z)
+            if (shadow) drawDepth(fortMesh) else drawSolid(fortMesh, 0f)
         }
 
         // 4. Handcrafted Landmarks (Lighthouses, Harbor Villages, Shipwrecks, Volcano Vents, Ice Spires, Ruins, Buoys)
@@ -615,28 +685,23 @@ class GameRenderer(
             drawSolid(whirlpoolMesh, 0f, emissive = 0.12f)
         }
 
+        // 14b. Glowing Docking Zone Ring at EndFortress Pier
+        val dockPulse = 0.88f + 0.14f * sin(world.worldTime * 3.8f)
+        val dockR = world.endFortress.dockRadius * dockPulse
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, world.endFortress.dockX, 0.35f, world.endFortress.dockZ)
+        Matrix.rotateM(modelMatrix, 0, world.worldTime * 22f, 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, dockR, 1f, dockR)
+        drawSolidTinted(dockRingMesh, Vec3(1.1f, 0.92f, 0.25f), 0f, emissive = 0.85f)
+
         // 15. Circling Seagulls in Tropical skies
-        if (world.biome == Biome.TROPICAL) {
+        if (world.biome == Biome.TROPICAL && world.islands.isNotEmpty()) {
             for (i in 0 until 6) {
-                val (anchorX, anchorZ, baseRadius) = when {
-                    world.islands.isNotEmpty() -> {
-                        val isl = world.islands[i % world.islands.size]
-                        Triple(isl.x, isl.z, isl.radius)
-                    }
-                    world.landmarks.isNotEmpty() -> {
-                        val lm = world.landmarks[i % world.landmarks.size]
-                        Triple(lm.x, lm.z, 8.0f)
-                    }
-                    world.walls.isNotEmpty() -> {
-                        val w = world.walls[i % world.walls.size]
-                        Triple(w.x, w.z, 10.0f)
-                    }
-                    else -> Triple(0f, 0f, 16.0f)
-                }
+                val isl = world.islands[i % world.islands.size]
                 val ang = world.worldTime * (0.55f + (i % 3) * 0.12f) + i * 1.15f
-                val orbitR = baseRadius + 7.5f + (i % 2) * 4.5f
-                val gx = anchorX + cos(ang) * orbitR
-                val gz = anchorZ + sin(ang) * orbitR
+                val orbitR = isl.radius + 7.5f + (i % 2) * 4.5f
+                val gx = isl.x + cos(ang) * orbitR
+                val gz = isl.z + sin(ang) * orbitR
                 val gy = 11.5f + sin(world.worldTime * 1.8f + i) * 1.4f
                 Matrix.setIdentityM(modelMatrix, 0)
                 Matrix.translateM(modelMatrix, 0, gx, gy, gz)
@@ -726,6 +791,112 @@ class GameRenderer(
         GLES30.glUniform1f(uSolidAlpha, 1.0f)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glDepthMask(true)
+    }
+
+    /**
+     * Renders the 3D Fortress Courtyard interior turn-based battle stage:
+     * - Crew stands on screen-left (+X side), facing -X (-90°)
+     * - Garrison enemies stand on screen-right (-X side), facing +X (+90°)
+     */
+    private fun drawFortressBattleObjects(shadow: Boolean) {
+        val courtyard = courtyardMeshes[world.biome]
+        if (courtyard != null) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            drawSolid(courtyard, 0f)
+        }
+
+        val battle = world.fortressBattle ?: return
+
+        // Player Crew on screen-left (+X), facing right (-X => yaw -90 deg)
+        val totalCrew = world.crew.size
+        for ((idx, member) in world.crew.withIndex()) {
+            if (!member.isAlive) continue
+            val (bx, bz) = world.crewBattlePos(idx, totalCrew)
+            val lunge = sin(member.animProgress * PI.toFloat()) * 2.2f
+            val idleBob = sin(world.worldTime * 3.0f + idx * 0.9f) * 0.08f
+            val px = bx - lunge
+            val pz = bz
+
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, px, idleBob, pz)
+            Matrix.rotateM(modelMatrix, 0, -90f, 0f, 1f, 0f)
+            val mesh = crewRoleMeshes[member.role] ?: continue
+            drawSolid(mesh, member.hitFlash)
+
+            if (!shadow) {
+                // Active crew golden highlight ring
+                if (battle.turnPhase == BattleTurnPhase.PLAYER_INPUT && idx == battle.activeCrewIndex) {
+                    val pulse = 1.45f + 0.14f * sin(world.worldTime * 5.2f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, px, 0.08f, pz)
+                    Matrix.rotateM(modelMatrix, 0, world.worldTime * 48f, 0f, 1f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, pulse, 1f, pulse)
+                    drawSolidTinted(dockRingMesh, Vec3(1.1f, 0.92f, 0.25f), 0f, emissive = 0.9f)
+                }
+                if (member.guarding) {
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, px, 0.08f, pz)
+                    Matrix.scaleM(modelMatrix, 0, 1.35f, 1f, 1.35f)
+                    drawSolidTinted(dockRingMesh, Vec3(0.32f, 0.78f, 1.05f), 0f, emissive = 0.7f)
+                }
+                drawWorldHealthBar(px, 3.65f, pz, member.hp.toFloat() / member.maxHp.coerceAtLeast(1), 2.1f)
+            }
+        }
+
+        // Garrison Enemies on screen-right (-X), facing left (+X => yaw +90 deg)
+        val totalEnemies = battle.enemies.size
+        for ((idx, enemy) in battle.enemies.withIndex()) {
+            if (!enemy.isAlive) continue
+            val (bx, bz) = world.enemyBattlePos(idx, totalEnemies)
+            val lunge = sin(enemy.animProgress * PI.toFloat()) * 2.2f
+            val idleBob = sin(world.worldTime * 2.7f + idx * 1.1f) * 0.08f
+            val px = bx + lunge
+            val pz = bz
+            val scale = if (enemy.archetype.isBoss) 1.32f else 1.0f
+
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, px, idleBob, pz)
+            Matrix.rotateM(modelMatrix, 0, 90f, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, scale, scale, scale)
+            val mesh = garrisonMeshes[enemy.archetype] ?: continue
+            drawSolid(mesh, enemy.hitFlash)
+
+            if (!shadow) {
+                if (idx == battle.selectedTargetIndex) {
+                    val pulse = (1.45f * scale) + 0.14f * sin(world.worldTime * 6.0f)
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, px, 0.08f, pz)
+                    Matrix.rotateM(modelMatrix, 0, -world.worldTime * 54f, 0f, 1f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, pulse, 1f, pulse)
+                    drawSolidTinted(dockRingMesh, Vec3(1.15f, 0.25f, 0.22f), 0f, emissive = 0.95f)
+                }
+                drawWorldHealthBar(px, 3.65f * scale + 0.2f, pz, enemy.hp.toFloat() / enemy.maxHp.coerceAtLeast(1), 2.4f * scale)
+            }
+        }
+
+        if (shadow) return
+
+        // Turn-based projectile FX arcs
+        for (fx in battle.fxList) {
+            val t = fx.progress.coerceIn(0f, 1f)
+            val px = Math3D.lerp(fx.x, fx.tx, t)
+            val pz = Math3D.lerp(fx.z, fx.tz, t)
+            val py = Math3D.lerp(fx.y, fx.ty, t) + sin(t * PI.toFloat()) * 1.8f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, px, py, pz)
+            Matrix.scaleM(modelMatrix, 0, fx.size, fx.size, fx.size)
+            drawSolidTinted(particleMesh, fx.color, 0.3f, emissive = 1.0f)
+        }
+
+        // Particles inside courtyard
+        for (pt in world.particles) {
+            val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+            val s = pt.size * (0.4f + frac * 0.6f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, pt.x, pt.y, pt.z)
+            Matrix.scaleM(modelMatrix, 0, s, s, s)
+            drawSolidTinted(particleMesh, pt.color, 0.15f, emissive = 0.65f)
+        }
     }
 
     private fun drawWorldHealthBar(x: Float, y: Float, z: Float, fracRaw: Float, width: Float) {
