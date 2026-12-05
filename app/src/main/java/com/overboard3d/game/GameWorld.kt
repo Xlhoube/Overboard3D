@@ -373,12 +373,14 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
         // 1942 gentle northward arcade camera advance + keeping ship inside active screen window
         val dockFrontier = (endFortress.dockZ - 14f).coerceAtLeast(arenaMinZ)
-        scrollZ = (scrollZ + 2.0f * dt).coerceAtMost(dockFrontier)
-        if (player.z > scrollZ + 4f) {
-            scrollZ = maxOf(scrollZ, (player.z - 4f).coerceAtMost(dockFrontier))
+        if (scrollZ - player.z < 3.0f) {
+            scrollZ = (scrollZ + 2.0f * dt).coerceAtMost(dockFrontier)
         }
-        val minAllowedZ = maxOf(arenaMinZ + 4f, scrollZ - 22f)
-        val maxAllowedZ = minOf(endFortress.z - 6f, scrollZ + 44f)
+        if (player.z > scrollZ + 3f) {
+            scrollZ = maxOf(scrollZ, (player.z - 3f).coerceAtMost(dockFrontier))
+        }
+        val minAllowedZ = maxOf(arenaMinZ + 4f, scrollZ - 3.5f)
+        val maxAllowedZ = minOf(endFortress.z - 6f, scrollZ + 22f)
         player.x = Math3D.clamp(player.x, -arenaHalfX + player.radius + 4f, arenaHalfX - player.radius - 4f)
         player.z = Math3D.clamp(player.z, minAllowedZ, maxAllowedZ)
 

@@ -395,15 +395,16 @@ class GameRenderer(
             }
 
             else -> {
-                // 1942 Rectangular Sea Corridor Camera
-                val targetX = Math3D.clamp(world.player.x * 0.52f, -world.arenaHalfX * 0.35f, world.arenaHalfX * 0.35f)
+                // 1942 Rectangular Sea Corridor Camera — keep player ship comfortably inside viewport
+                val maxCamX = (world.arenaHalfX - 12f).coerceAtLeast(8f)
+                val targetX = Math3D.clamp(world.player.x * 0.80f, -maxCamX, maxCamX)
                 val targetZ = Math3D.clamp(
-                    maxOf(world.scrollZ + 8f, world.player.z + 5f),
-                    world.arenaMinZ + 18f,
-                    world.endFortress.z - 14f
+                    maxOf(world.scrollZ + 5f, world.player.z + 7f),
+                    world.arenaMinZ + 12f,
+                    world.endFortress.z - 12f
                 )
-                camX = Math3D.lerp(camX, targetX, (dt * 6f).coerceAtMost(1f))
-                camZ = Math3D.lerp(camZ, targetZ, (dt * 6f).coerceAtMost(1f))
+                camX = Math3D.lerp(camX, targetX, (dt * 8f).coerceAtMost(1f))
+                camZ = Math3D.lerp(camZ, targetZ, (dt * 8f).coerceAtMost(1f))
 
                 val shakeX = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
                 val shakeZ = (rng.nextFloat() - 0.5f) * world.cameraShake * 1.4f
