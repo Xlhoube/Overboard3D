@@ -87,8 +87,10 @@ class MissionAndBiomeTest {
         assertEquals(Biome.ARCTIC, world.biome)
         assertEquals(MissionType.BOSS_HUNT, world.missionType)
 
+        // Clear Sections 1 & 2 so Section 3 (Boss domain) opens
+        world.currentSection = world.sectionGates.size
         val hudBefore = world.buildHudSnapshot()
-        assertTrue("Boss max HP should be exposed in HUD", hudBefore.bossMaxHp > 300f)
+        assertTrue("Boss max HP should be exposed in HUD once Boss section unlocks", hudBefore.bossMaxHp > 300f)
 
         world.enemies.removeAll { it.type == EnemyType.ADMIRAL_BOSS }
         world.step(0.033f, InputState())

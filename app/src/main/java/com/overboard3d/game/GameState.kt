@@ -248,7 +248,7 @@ data class CoastalTower(
     val maxHp: Float = 75f,
     var fireCooldown: Float = 2.0f,
     var hitFlash: Float = 0f,
-    val radius: Float = 1.85f
+    val radius: Float = 3.2f
 )
 
 data class SeaMonster(
@@ -392,6 +392,11 @@ data class HudSnapshot(
     val fortressX: Float = 0f,
     val fortressZ: Float = 296f,
     val fortressName: String = "",
+    val fortressUnlocked: Boolean = false,
+    val currentSection: Int = 1,
+    val totalSections: Int = 3,
+    val sectionThreatsRemaining: Int = 0,
+    val activeBarrierZ: Float? = null,
     val dockProgress: Float = 0f,
     val crewCount: Int = 3,
     val crewMax: Int = CrewFactory.MAX_CREW_SIZE,

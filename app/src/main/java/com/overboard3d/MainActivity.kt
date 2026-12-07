@@ -46,23 +46,26 @@ class MainActivity : AppCompatActivity() {
             "v2.0.0"
         }
 
+        val progressPrefs = getSharedPreferences("jojo_overboard_progress", MODE_PRIVATE)
+        var highestUnlockedLevel = progressPrefs.getInt("highest_unlocked_level", 1).coerceIn(1, 4)
+
         hudView = HudOverlayView(
             context = this,
             input = inputState,
             versionLabel = versionTag,
             onStartLevel = { levelIndex ->
                 synchronized(gameWorld) {
-                    gameWorld.startAtLevel(levelIndex)
+                    gameWorld.startAtLevel(levelIndex.coerceAtMost(highestUnlockedLevel))
                 }
             },
             onPreviewLevel = { levelIndex ->
                 synchronized(gameWorld) {
-                    gameWorld.previewLevel(levelIndex)
+                    gameWorld.previewLevel(levelIndex.coerceAtMost(highestUnlockedLevel))
                 }
             },
             onReturnToTitle = {
                 synchronized(gameWorld) {
-                    gameWorld.previewLevel(gameWorld.levelIndex)
+                    gameWorld.previewLevel(gameWorld.levelIndex.coerceAtMost(highestUnlockedLevel))
                 }
             },
             onChooseSkill = { index ->
@@ -108,6 +111,14 @@ class MainActivity : AppCompatActivity() {
             onOpenControlsGuide = { openControlsDialog() }
         )
         hudView.updateAudioState(audioController.state)
+        hudView.updateUnlockedLevel(highestUnlockedLevel)
+        gameWorld.onLevelUnlocked = { unlockedLevel ->
+            if (unlockedLevel > highestUnlockedLevel) {
+                highestUnlockedLevel = unlockedLevel.coerceIn(1, 4)
+                progressPrefs.edit().putInt("highest_unlocked_level", highestUnlockedLevel).apply()
+                runOnUiThread { hudView.updateUnlockedLevel(highestUnlockedLevel) }
+            }
+        }
 
         glView = GameSurfaceView(
             context = this,

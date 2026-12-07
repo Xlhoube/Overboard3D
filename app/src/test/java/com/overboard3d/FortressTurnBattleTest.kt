@@ -23,6 +23,12 @@ class FortressTurnBattleTest {
         assertEquals("Capitão Jojo", world.crew[0].name)
         assertEquals(CrewRole.CAPTAIN, world.crew[0].role)
 
+        world.enemies.clear()
+        world.towers.clear()
+        world.monsters.clear()
+        world.step(0.05f, InputState())
+        assertTrue("Clearing all threats should unlock the fortress dock", world.fortressUnlocked)
+
         world.player.x = world.endFortress.dockX
         world.player.z = world.endFortress.dockZ
         repeat(30) { world.step(0.05f, InputState()) }
@@ -32,6 +38,31 @@ class FortressTurnBattleTest {
         assertEquals(world.endFortress.name, battle.fortressName)
         assertTrue("Garrison should have at least 3 enemies", battle.enemies.size >= 3)
         assertEquals(BattleTurnPhase.PLAYER_INPUT, battle.turnPhase)
+    }
+
+    @Test
+    fun sectionBarrierBlocksPassageUntilSectionClearedAndAllLevelsHaveBoss() {
+        for (lvl in 1..4) {
+            val world = GameWorld(sound = null)
+            world.startAtLevel(lvl)
+            assertEquals(3, world.totalSections)
+            assertTrue(
+                "Level $lvl should contain a Naval Boss",
+                world.enemies.any { it.type == com.overboard3d.game.EnemyType.ADMIRAL_BOSS }
+            )
+            val gate1 = world.activeBarrierZ!!
+            // Attempt to sail past closed barrier 1 -> clamped behind gate1
+            world.player.z = gate1 + 10f
+            world.step(0.05f, InputState())
+            assertTrue("Player should be blocked behind closed section 1 barrier", world.player.z < gate1)
+
+            // Clear Section 1 threats -> barrier 1 opens and currentSection advances to 1
+            world.enemies.removeAll { it.z <= gate1 }
+            world.towers.removeAll { it.z <= gate1 }
+            world.monsters.removeAll { it.z <= gate1 }
+            world.step(0.05f, InputState())
+            assertEquals(1, world.currentSection)
+        }
     }
 
     @Test

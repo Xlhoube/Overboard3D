@@ -35,8 +35,23 @@ class GameWorld(private val sound: SoundEngine? = null) {
     var arenaHalfSize: Float = 155f
     var scrollZ: Float = 0f
     var endFortress: EndFortress = LevelGenerator.createLevel(1).endFortress
+    var sectionGates: List<Float> = listOf(120f, 224f)
+    var currentSection: Int = 0
+    var bossName: String = "CAPITÃO BARBA-NEGRA"
+    var onLevelUnlocked: ((Int) -> Unit)? = null
     var dockProgress: Float = 0f
     var seaBonusAwarded: Boolean = false
+
+    val activeBarrierZ: Float? get() = sectionGates.getOrNull(currentSection)
+    val totalSections: Int get() = sectionGates.size + 1
+    val fortressUnlocked: Boolean get() = enemies.isEmpty() && towers.isEmpty() && monsters.isEmpty()
+
+    fun countSectionThreats(): Int {
+        val maxZ = activeBarrierZ ?: endFortress.z
+        return enemies.count { it.hp > 0f && it.z <= maxZ } +
+            towers.count { it.hp > 0f && it.z <= maxZ } +
+            monsters.count { it.hp > 0f && it.z <= maxZ }
+    }
 
     var score: Int = 0
     var worldTime: Float = 0f
@@ -114,6 +129,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
         arenaMaxZ = spec.arenaMaxZ
         arenaHalfSize = spec.arenaHalfSize
         endFortress = spec.endFortress
+        sectionGates = spec.sectionGates
+        currentSection = 0
+        bossName = spec.bossName
         scrollZ = spec.playerStartZ
         dockProgress = 0f
         seaBonusAwarded = false
@@ -275,6 +293,17 @@ class GameWorld(private val sound: SoundEngine? = null) {
             sound?.playPickup()
         }
 
+        // Section progression: must clear ALL threats in current section to open the next barrier
+        while (activeBarrierZ != null && countSectionThreats() == 0) {
+            currentSection++
+            sound?.playPickup()
+            if (activeBarrierZ == null) {
+                showBanner("⚠ SECÇÃO FINAL ABERTA • CHEFE: $bossName!", 3.0f)
+            } else {
+                showBanner("✓ SECÇÃO $currentSection LIMPA! BARREIRA ABERTA!", 2.5f)
+            }
+        }
+
         if (phase == GamePhase.PLAYING) {
             updateFortressDocking(dt)
         }
@@ -291,27 +320,30 @@ class GameWorld(private val sound: SoundEngine? = null) {
     }
 
     fun currentObjectiveText(): String {
-        val distToDock = Math3D.distanceXZ(player.x, player.z, endFortress.dockX, endFortress.dockZ).toInt()
-        if (distToDock <= 38) {
-            return "⚓ ENCOSTA EM ${endFortress.name} (${distToDock}m)"
+        val threats = countSectionThreats()
+        val secNum = currentSection + 1
+        if (fortressUnlocked) {
+            val distToDock = Math3D.distanceXZ(player.x, player.z, endFortress.dockX, endFortress.dockZ).toInt()
+            return "⚓ FORTALEZA ABERTA! ENCOSTA EM ${endFortress.name} (${distToDock}m)"
         }
-        val pct = (((player.z - arenaMinZ) / (endFortress.dockZ - arenaMinZ).coerceAtLeast(1f)) * 100f)
-            .toInt().coerceIn(0, 100)
-        return when (missionType) {
-            MissionType.TREASURE_HUNT -> "AVANÇO $pct% • TESOUROS $treasuresCollected/$missionTarget"
-            MissionType.DESTROY_FORTS -> "AVANÇO $pct% • TORRES ${towers.size}"
-            MissionType.SURVIVE_WAVES -> "AVANÇO $pct% • FORTALEZA A ${distToDock}m"
-            MissionType.BOSS_HUNT -> if (enemies.any { it.type == EnemyType.ADMIRAL_BOSS }) {
-                "AVANÇO $pct% • ALMIRANTE + FORTALEZA"
-            } else {
-                "ENCOSTA NA ${endFortress.name} (${distToDock}m)"
-            }
+        val bossAlive = activeBarrierZ == null && enemies.any { it.type == EnemyType.ADMIRAL_BOSS && it.hp > 0f }
+        return if (bossAlive) {
+            "SECÇÃO $secNum/$totalSections • DERROTA $bossName ($threats ALVOS)"
+        } else {
+            "SECÇÃO $secNum/$totalSections • LIMPA TODOS OS ALVOS ($threats RESTANTES)"
         }
     }
 
     private fun updateFortressDocking(dt: Float) {
         val dist = Math3D.distanceXZ(player.x, player.z, endFortress.dockX, endFortress.dockZ)
         if (dist <= endFortress.dockRadius) {
+            if (!fortressUnlocked) {
+                dockProgress = 0f
+                if (statusBannerTimer <= 0.1f) {
+                    showBanner("⚠ ELIMINA O CHEFE E TODOS OS ALVOS PARA ATRACAR!", 1.4f)
+                }
+                return
+            }
             dockProgress = (dockProgress + dt * 1.5f).coerceAtMost(1f)
             if (statusBannerTimer <= 0.1f) {
                 showBanner("⚓ A ATRACAR EM ${endFortress.name}...", 0.6f)
@@ -371,9 +403,16 @@ class GameWorld(private val sound: SoundEngine? = null) {
         player.x += Math3D.forwardX(player.yaw) * player.speed * dt
         player.z += Math3D.forwardZ(player.yaw) * player.speed * dt
 
-        // Full free navigation across the entire rectangular sea corridor (north, south, east, west)
+        // Full free navigation across all unlocked sections (north, south, east, west)
+        val maxUnlockedZ = activeBarrierZ?.let { it - player.radius - 2.6f } ?: (endFortress.z - 6f)
         player.x = Math3D.clamp(player.x, -arenaHalfX + player.radius + 4f, arenaHalfX - player.radius - 4f)
-        player.z = Math3D.clamp(player.z, arenaMinZ + player.radius + 4f, endFortress.z - 6f)
+        if (activeBarrierZ != null && player.z > maxUnlockedZ) {
+            player.z = maxUnlockedZ
+            if (statusBannerTimer <= 0f) {
+                showBanner("🔒 LIMPA A SECÇÃO ${currentSection + 1} (${countSectionThreats()} ALVOS) PARA PASSAR!", 1.4f)
+            }
+        }
+        player.z = Math3D.clamp(player.z, arenaMinZ + player.radius + 4f, maxUnlockedZ)
         scrollZ = player.z
 
         // Resolve solid world collisions AFTER clamping so ship is never wedged against rear scroll edge
@@ -617,7 +656,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
             e.hitFlash = (e.hitFlash - dt * 3.5f).coerceAtLeast(0f)
 
             // 1942 corridor staging: enemies sleep until the player advances near them
-            if (e.z > player.z + 75f || e.z < scrollZ - 50f) continue
+            val gateZ = activeBarrierZ
+            if (gateZ != null && e.z > gateZ) continue
+            if (e.z > player.z + 75f || e.z < player.z - 65f) continue
 
             e.fireCooldown -= dt
             e.aiTimer -= dt
@@ -754,7 +795,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
                 continue
             }
             t.hitFlash = (t.hitFlash - dt * 3.5f).coerceAtLeast(0f)
-            if (t.z > player.z + 75f || t.z < scrollZ - 50f) continue
+            val gateZ = activeBarrierZ
+            if (gateZ != null && t.z > gateZ) continue
+            if (t.z > player.z + 75f || t.z < player.z - 65f) continue
 
             t.fireCooldown -= dt
 
@@ -795,7 +838,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
             m.hitFlash = (m.hitFlash - dt * 3.5f).coerceAtLeast(0f)
             m.animPhase += dt * (if (m.type == MonsterType.KRAKEN) 2.8f else 4.2f)
             if (passive) continue
-            if (m.z > player.z + 75f || m.z < scrollZ - 50f) continue
+            val gateZ = activeBarrierZ
+            if (gateZ != null && m.z > gateZ) continue
+            if (m.z > player.z + 75f || m.z < player.z - 65f) continue
 
             m.attackCooldown -= dt
             val dist = Math3D.distanceXZ(m.x, m.z, player.x, player.z)
@@ -991,6 +1036,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
             if (!hitSolid && !p.isFlame) {
                 for (isl in islands) {
+                    if (p.fromPlayer && towers.any { it.hp > 0f && Math3D.distanceXZ(it.x, it.z, isl.x, isl.z) <= isl.radius + 5.5f }) {
+                        continue
+                    }
                     if (Math3D.distanceXZ(p.x, p.z, isl.x, isl.z) < isl.radius * 0.85f && p.y < isl.heightScale * 1.4f) {
                         spawnExplosion(p.x, p.y, p.z, 4)
                         hitSolid = true
@@ -1588,6 +1636,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
     // =========================================================================
 
     fun openPortUpgrades() {
+        onLevelUnlocked?.invoke((levelIndex + 1).coerceAtMost(LevelGenerator.TOTAL_LEVELS))
         for (c in crew) {
             c.hp = c.maxHp
             c.energy = 1
@@ -1908,6 +1957,21 @@ class GameWorld(private val sound: SoundEngine? = null) {
             }
         }
 
+        // Coastal Tower sea bastions
+        for (t in towers) {
+            if (t.hp <= 0f) continue
+            val dx = nx - t.x
+            val dz = nz - t.z
+            val d = hypot(dx, dz)
+            val minDist = t.radius * 0.8f + radius
+            if (d < minDist) {
+                val push = if (d > 0.001f) minDist / d else 1f
+                nx = t.x + dx * push
+                nz = t.z + dz * push
+                hit = true
+            }
+        }
+
         // Oriented seawalls, piers, coastal cliffs & glacial ridges
         for (w in walls) {
             val push = computeObbPush(nx, nz, radius, w.x, w.z, w.halfW, w.halfL, w.yaw)
@@ -2039,7 +2103,9 @@ class GameWorld(private val sound: SoundEngine? = null) {
             boxes.add(MinimapBox(b.x, b.z, b.halfW, b.halfL, b.yaw, 4))
         }
 
-        val boss = enemies.firstOrNull { it.type == EnemyType.ADMIRAL_BOSS }
+        val boss = enemies.firstOrNull {
+            it.type == EnemyType.ADMIRAL_BOSS && it.hp > 0f && (activeBarrierZ == null || it.z <= activeBarrierZ!!)
+        }
 
         val battleSnap = fortressBattle?.let { b ->
             BattleHudSnapshot(
@@ -2104,7 +2170,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             biome = biome,
             biomeName = biome.labelPt,
             objectiveText = currentObjectiveText(),
-            bossName = if (boss != null) "NAVIO-ALMIRANTE" else "",
+            bossName = if (boss != null) bossName else "",
             bossHp = boss?.hp ?: 0f,
             bossMaxHp = boss?.maxHp ?: 0f,
             hp = player.hp,
@@ -2130,6 +2196,11 @@ class GameWorld(private val sound: SoundEngine? = null) {
             fortressX = endFortress.x,
             fortressZ = endFortress.z,
             fortressName = endFortress.name,
+            fortressUnlocked = fortressUnlocked,
+            currentSection = currentSection + 1,
+            totalSections = totalSections,
+            sectionThreatsRemaining = countSectionThreats(),
+            activeBarrierZ = activeBarrierZ,
             dockProgress = dockProgress,
             crewCount = crew.size,
             crewMax = CrewFactory.MAX_CREW_SIZE,

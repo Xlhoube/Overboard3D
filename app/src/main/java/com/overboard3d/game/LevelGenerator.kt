@@ -14,6 +14,8 @@ data class LevelSpec(
     val playerStartX: Float,
     val playerStartZ: Float,
     val endFortress: EndFortress,
+    val sectionGates: List<Float>,
+    val bossName: String,
     val islands: List<Island>,
     val walls: List<SeaWall>,
     val arches: List<SeaArch>,
@@ -172,9 +174,9 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -24f, 88f, 1.8f),
-            CoastalTower(nextId++, -26f, 252f, 2.0f),
-            CoastalTower(nextId++, 26f, 252f, 2.0f)
+            CoastalTower(nextId++, -16f, 88f, 0.25f),
+            CoastalTower(nextId++, -17f, 250f, 0.25f),
+            CoastalTower(nextId++, 17f, 250f, 0.25f)
         )
 
         val enemies = listOf(
@@ -183,7 +185,7 @@ object LevelGenerator {
             EnemyShip(nextId++, EnemyType.FIRESHIP, 0f, 100f, 3.14f, hp = 32f, maxHp = 32f),
             EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -12f, 146f, 3.14f, hp = 75f, maxHp = 75f),
             EnemyShip(nextId++, EnemyType.SLOOP, 16f, 195f, 3.14f, hp = 50f, maxHp = 50f),
-            EnemyShip(nextId++, EnemyType.GALLEON, 0f, 256f, 3.14f, hp = 115f, maxHp = 115f)
+            EnemyShip(nextId++, EnemyType.ADMIRAL_BOSS, 0f, 258f, 3.14f, hp = 210f, maxHp = 210f)
         )
 
         val monsters = listOf(
@@ -215,6 +217,8 @@ object LevelGenerator {
             playerStartX = 0f,
             playerStartZ = 0f,
             endFortress = fortress,
+            sectionGates = listOf(120f, 224f),
+            bossName = "CAPITÃO BARBA-NEGRA",
             islands = islands,
             walls = walls,
             arches = arches,
@@ -305,10 +309,10 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -28f, 36f, 2.0f),
-            CoastalTower(nextId++, 28f, 76f, 2.0f),
-            CoastalTower(nextId++, -28f, 272f, 2.2f),
-            CoastalTower(nextId++, 28f, 272f, 2.2f)
+            CoastalTower(nextId++, -18f, 36f, 0.25f),
+            CoastalTower(nextId++, 18f, 76f, 0.25f),
+            CoastalTower(nextId++, -18f, 272f, 0.25f),
+            CoastalTower(nextId++, 18f, 272f, 0.25f)
         )
 
         val enemies = listOf(
@@ -316,8 +320,8 @@ object LevelGenerator {
             EnemyShip(nextId++, EnemyType.FIRESHIP, 14f, 64f, 3.14f, hp = 35f, maxHp = 35f),
             EnemyShip(nextId++, EnemyType.SLOOP, 0f, 134f, 3.14f, hp = 52f, maxHp = 52f),
             EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -12f, 184f, 3.14f, hp = 85f, maxHp = 85f),
-            EnemyShip(nextId++, EnemyType.FIRESHIP, 16f, 224f, 3.14f, hp = 38f, maxHp = 38f),
-            EnemyShip(nextId++, EnemyType.GALLEON, 0f, 286f, 3.14f, hp = 128f, maxHp = 128f)
+            EnemyShip(nextId++, EnemyType.FIRESHIP, 16f, 220f, 3.14f, hp = 38f, maxHp = 38f),
+            EnemyShip(nextId++, EnemyType.ADMIRAL_BOSS, 0f, 286f, 3.14f, hp = 280f, maxHp = 280f)
         )
 
         val monsters = listOf(
@@ -345,6 +349,8 @@ object LevelGenerator {
             playerStartX = 0f,
             playerStartZ = 0f,
             endFortress = fortress,
+            sectionGates = listOf(114f, 236f),
+            bossName = "SENHOR DA TEMPESTADE",
             islands = islands,
             walls = walls,
             arches = arches,
@@ -433,11 +439,11 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -30f, 44f, 2.1f, hp = 90f, maxHp = 90f),
-            CoastalTower(nextId++, 30f, 84f, 2.2f, hp = 90f, maxHp = 90f),
-            CoastalTower(nextId++, -28f, 164f, 2.2f, hp = 95f, maxHp = 95f),
-            CoastalTower(nextId++, -28f, 292f, 2.2f, hp = 100f, maxHp = 100f),
-            CoastalTower(nextId++, 28f, 292f, 2.2f, hp = 100f, maxHp = 100f)
+            CoastalTower(nextId++, -19f, 44f, 0.25f, hp = 90f, maxHp = 90f),
+            CoastalTower(nextId++, 19f, 84f, 0.25f, hp = 90f, maxHp = 90f),
+            CoastalTower(nextId++, -18f, 164f, 0.25f, hp = 95f, maxHp = 95f),
+            CoastalTower(nextId++, -18f, 292f, 0.25f, hp = 100f, maxHp = 100f),
+            CoastalTower(nextId++, 18f, 292f, 0.25f, hp = 100f, maxHp = 100f)
         )
 
         val enemies = listOf(
@@ -445,7 +451,7 @@ object LevelGenerator {
             EnemyShip(nextId++, EnemyType.FIRESHIP, 14f, 68f, 3.14f, hp = 38f, maxHp = 38f),
             EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, -14f, 148f, 3.14f, hp = 92f, maxHp = 92f),
             EnemyShip(nextId++, EnemyType.MORTAR_FRIGATE, 14f, 192f, 3.14f, hp = 92f, maxHp = 92f),
-            EnemyShip(nextId++, EnemyType.GALLEON, 0f, 278f, 3.14f, hp = 140f, maxHp = 140f)
+            EnemyShip(nextId++, EnemyType.ADMIRAL_BOSS, 0f, 282f, 3.14f, hp = 350f, maxHp = 350f)
         )
 
         val monsters = listOf(
@@ -474,6 +480,8 @@ object LevelGenerator {
             playerStartX = 0f,
             playerStartZ = 0f,
             endFortress = fortress,
+            sectionGates = listOf(125f, 250f),
+            bossName = "DRAGÃO DE FERRO",
             islands = islands,
             walls = walls,
             arches = arches,
@@ -568,8 +576,8 @@ object LevelGenerator {
         )
 
         val towers = listOf(
-            CoastalTower(nextId++, -30f, 314f, 2.3f, hp = 100f, maxHp = 100f),
-            CoastalTower(nextId++, 30f, 314f, 2.3f, hp = 100f, maxHp = 100f)
+            CoastalTower(nextId++, -19f, 314f, 0.25f, hp = 100f, maxHp = 100f),
+            CoastalTower(nextId++, 19f, 314f, 0.25f, hp = 100f, maxHp = 100f)
         )
 
         val enemies = listOf(
@@ -606,6 +614,8 @@ object LevelGenerator {
             playerStartX = 0f,
             playerStartZ = 0f,
             endFortress = fortress,
+            sectionGates = listOf(134f, 266f),
+            bossName = "ALMIRANTE GLACIAL",
             islands = islands,
             walls = walls,
             arches = arches,

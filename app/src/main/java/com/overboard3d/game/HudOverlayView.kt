@@ -55,6 +55,20 @@ class HudOverlayView(
     @Volatile
     private var selectedStartLevel: Int = 1
 
+    @Volatile
+    private var highestUnlockedLevel: Int = 1
+
+    fun updateUnlockedLevel(maxLevel: Int) {
+        val clamped = maxLevel.coerceIn(1, LevelGenerator.TOTAL_LEVELS)
+        highestUnlockedLevel = clamped
+        if (selectedStartLevel > clamped) {
+            selectedStartLevel = clamped
+        } else {
+            selectedStartLevel = clamped
+        }
+        postInvalidateOnAnimation()
+    }
+
     // Touch tracking
     private var joyPointerId = -1
     private var joyCenterX = 0f
@@ -474,9 +488,12 @@ class HudOverlayView(
                     else -> {
                         for (i in 0 until 4) {
                             if (titleLevelCardRects[i].contains(x, y)) {
-                                selectedStartLevel = i + 1
-                                onPreviewLevel(selectedStartLevel)
-                                invalidate()
+                                val levelNum = i + 1
+                                if (levelNum <= highestUnlockedLevel) {
+                                    selectedStartLevel = levelNum
+                                    onPreviewLevel(selectedStartLevel)
+                                    invalidate()
+                                }
                                 return true
                             }
                         }
@@ -817,34 +834,46 @@ class HudOverlayView(
 
         subTextPaint.textAlign = Paint.Align.CENTER
         subTextPaint.textSize = unit * 0.025f
-        canvas.drawText("ESCOLHE A ROTA PARA NAVEGAR E INVADIR A FORTALEZA", w * 0.5f, h * 0.538f, subTextPaint)
+        canvas.drawText("CAMPANHA • PROGRESSO DE NÍVEIS ($highestUnlockedLevel/4 DESBLOQUEADOS)", w * 0.5f, h * 0.538f, subTextPaint)
 
         val stageMeta = listOf(
-            Triple("I • TROPICAL", "FORTE DA BAÍA", Color.rgb(42, 186, 178)),
-            Triple("II • TEMPESTADE", "BASTIÃO TEMPESTADE", Color.rgb(88, 136, 224)),
-            Triple("III • VULCÂNICO", "CIDADELA MAGMA", Color.rgb(232, 102, 42)),
-            Triple("IV • ÁRTICO", "FORTALEZA GLACIAL", Color.rgb(122, 210, 242))
+            Triple("NÍVEL 1", "FORTE DA BAÍA", Color.rgb(42, 186, 178)),
+            Triple("NÍVEL 2", "BASTIÃO TEMPESTADE", Color.rgb(88, 136, 224)),
+            Triple("NÍVEL 3", "CIDADELA MAGMA", Color.rgb(232, 102, 42)),
+            Triple("NÍVEL 4", "FORTALEZA GLACIAL", Color.rgb(122, 210, 242))
         )
 
         for (i in 0 until 4) {
             val r = titleLevelCardRects[i]
-            val selected = (selectedStartLevel == i + 1)
-            val (seaTitle, seaFortress, accent) = stageMeta[i]
+            val levelNum = i + 1
+            val unlocked = levelNum <= highestUnlockedLevel
+            val completed = levelNum < highestUnlockedLevel
+            val selected = unlocked && (selectedStartLevel == levelNum)
+            val (lvlTitle, seaFortress, accent) = stageMeta[i]
 
-            btnFillPaint.color = if (selected) Color.argb(230, 18, 42, 70) else Color.argb(165, 10, 22, 38)
+            btnFillPaint.color = when {
+                !unlocked -> Color.argb(120, 12, 16, 24)
+                selected -> Color.argb(235, 18, 42, 70)
+                else -> Color.argb(175, 12, 26, 44)
+            }
             canvas.drawRoundRect(r, 14f, 14f, btnFillPaint)
 
-            btnFillPaint.color = accent
+            btnFillPaint.color = if (unlocked) accent else Color.rgb(72, 78, 88)
             canvas.drawRoundRect(RectF(r.left + 8f, r.top + 6f, r.right - 8f, r.top + 13f), 4f, 4f, btnFillPaint)
             canvas.drawRoundRect(r, 14f, 14f, if (selected) brightGoldBorderPaint else borderPaint)
 
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = unit * 0.028f
-            canvas.drawText(seaTitle, r.centerX(), r.centerY() - unit * 0.004f, textPaint)
+            val prefix = when {
+                !unlocked -> "🔒 "
+                completed -> "✓ "
+                else -> "★ "
+            }
+            canvas.drawText("$prefix$lvlTitle", r.centerX(), r.centerY() - unit * 0.004f, textPaint)
 
             subTextPaint.textAlign = Paint.Align.CENTER
             subTextPaint.textSize = unit * 0.021f
-            canvas.drawText(seaFortress, r.centerX(), r.centerY() + unit * 0.032f, subTextPaint)
+            canvas.drawText(if (unlocked) seaFortress else "BLOQUEADO", r.centerX(), r.centerY() + unit * 0.032f, subTextPaint)
         }
 
         // Bottom dock
@@ -885,8 +914,8 @@ class HudOverlayView(
         canvas.drawRoundRect(titlePlayRect, 18f, 18f, gradBtnPaint)
         canvas.drawRoundRect(titlePlayRect, 18f, 18f, brightGoldBorderPaint)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = unit * 0.048f
-        canvas.drawText("⚓  ZARPAR!", titlePlayRect.centerX(), titlePlayRect.centerY() + unit * 0.017f, textPaint)
+        textPaint.textSize = unit * 0.044f
+        canvas.drawText("⚓ JOGAR NÍVEL $selectedStartLevel", titlePlayRect.centerX(), titlePlayRect.centerY() + unit * 0.016f, textPaint)
 
         gradBtnPaint.shader = navyBtnShader
         canvas.drawRoundRect(titleControlsRect, 16f, 16f, gradBtnPaint)
@@ -1371,8 +1400,16 @@ class HudOverlayView(
         // 2. EndFortress golden castle icon at the north end
         val fx = toMapX(hud.fortressX)
         val fy = toMapY(hud.fortressZ)
-        blipPaint.color = Color.rgb(255, 208, 64)
+        blipPaint.color = if (hud.fortressUnlocked) Color.rgb(255, 208, 64) else Color.rgb(185, 92, 72)
         canvas.drawRect(fx - 12f, fy - 4.5f, fx + 12f, fy + 4.5f, blipPaint)
+
+        // 2b. Active Section Barrier line across the corridor
+        val barrierZ = hud.activeBarrierZ
+        if (barrierZ != null) {
+            val by = toMapY(barrierZ)
+            blipPaint.color = Color.rgb(245, 58, 52)
+            canvas.drawRect(rect.left + pad, by - 1.8f, rect.right - pad, by + 1.8f, blipPaint)
+        }
 
         // 3. Islands, whirlpools, powder kegs, ships, towers, monsters & pickups
         val islandColor = when (hud.biome) {

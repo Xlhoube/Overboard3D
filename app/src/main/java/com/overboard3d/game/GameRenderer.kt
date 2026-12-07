@@ -686,14 +686,36 @@ class GameRenderer(
             drawSolid(whirlpoolMesh, 0f, emissive = 0.12f)
         }
 
-        // 14b. Glowing Docking Zone Ring at EndFortress Pier
+        // 14b. Glowing Docking Zone Ring at EndFortress Pier (gold when open, crimson when locked)
         val dockPulse = 0.88f + 0.14f * sin(world.worldTime * 3.8f)
         val dockR = world.endFortress.dockRadius * dockPulse
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, world.endFortress.dockX, 0.35f, world.endFortress.dockZ)
         Matrix.rotateM(modelMatrix, 0, world.worldTime * 22f, 0f, 1f, 0f)
         Matrix.scaleM(modelMatrix, 0, dockR, 1f, dockR)
-        drawSolidTinted(dockRingMesh, Vec3(1.1f, 0.92f, 0.25f), 0f, emissive = 0.85f)
+        if (world.fortressUnlocked) {
+            drawSolidTinted(dockRingMesh, Vec3(1.1f, 0.92f, 0.25f), 0f, emissive = 0.85f)
+        } else {
+            drawSolidTinted(dockRingMesh, Vec3(1.05f, 0.22f, 0.20f), 0f, emissive = 0.45f)
+        }
+
+        // 14c. Active Section Naval Barrier (blocks passage until all threats in section are cleared)
+        val barrierZ = world.activeBarrierZ
+        if (barrierZ != null) {
+            val bPulse = 0.55f + 0.30f * sin(world.worldTime * 5.2f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, 0f, 0.45f, barrierZ)
+            Matrix.scaleM(modelMatrix, 0, 15.5f, 1.1f, 0.65f)
+            drawSolidTinted(barricadeMesh, Vec3(1.15f, 0.18f, 0.16f), 0f, emissive = bPulse)
+
+            for (bx in floatArrayOf(-12f, -4f, 4f, 12f)) {
+                val bob = sin(world.worldTime * 4.0f + bx) * 0.22f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, bx, 0.25f + bob, barrierZ)
+                Matrix.scaleM(modelMatrix, 0, 1.2f, 1.2f, 1.2f)
+                drawSolidTinted(buoyMesh, Vec3(1.2f, 0.28f, 0.22f), 0f, emissive = bPulse)
+            }
+        }
 
         // 15. Circling Seagulls in Tropical skies
         if (world.biome == Biome.TROPICAL && world.islands.isNotEmpty()) {
