@@ -371,18 +371,10 @@ class GameWorld(private val sound: SoundEngine? = null) {
         player.x += Math3D.forwardX(player.yaw) * player.speed * dt
         player.z += Math3D.forwardZ(player.yaw) * player.speed * dt
 
-        // 1942 gentle northward arcade camera advance + keeping ship inside active screen window
-        val dockFrontier = (endFortress.dockZ - 14f).coerceAtLeast(arenaMinZ)
-        if (scrollZ - player.z < 3.0f) {
-            scrollZ = (scrollZ + 2.0f * dt).coerceAtMost(dockFrontier)
-        }
-        if (player.z > scrollZ + 3f) {
-            scrollZ = maxOf(scrollZ, (player.z - 3f).coerceAtMost(dockFrontier))
-        }
-        val minAllowedZ = maxOf(arenaMinZ + 4f, scrollZ - 3.5f)
-        val maxAllowedZ = minOf(endFortress.z - 6f, scrollZ + 22f)
+        // Full free navigation across the entire rectangular sea corridor (north, south, east, west)
         player.x = Math3D.clamp(player.x, -arenaHalfX + player.radius + 4f, arenaHalfX - player.radius - 4f)
-        player.z = Math3D.clamp(player.z, minAllowedZ, maxAllowedZ)
+        player.z = Math3D.clamp(player.z, arenaMinZ + player.radius + 4f, endFortress.z - 6f)
+        scrollZ = player.z
 
         // Resolve solid world collisions AFTER clamping so ship is never wedged against rear scroll edge
         resolveWorldCollision(player.radius, player.x, player.z) { nx, nz, collided ->

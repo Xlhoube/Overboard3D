@@ -395,12 +395,12 @@ class GameRenderer(
             }
 
             else -> {
-                // 1942 Rectangular Sea Corridor Camera — keep player ship comfortably inside viewport
+                // Rectangular Sea Corridor Camera — freely follows player north, south, east, and west
                 val maxCamX = (world.arenaHalfX - 12f).coerceAtLeast(8f)
                 val targetX = Math3D.clamp(world.player.x * 0.80f, -maxCamX, maxCamX)
                 val targetZ = Math3D.clamp(
-                    maxOf(world.scrollZ + 5f, world.player.z + 7f),
-                    world.arenaMinZ + 12f,
+                    world.player.z + 4f,
+                    world.arenaMinZ + 6f,
                     world.endFortress.z - 12f
                 )
                 camX = Math3D.lerp(camX, targetX, (dt * 8f).coerceAtMost(1f))
