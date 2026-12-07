@@ -15,6 +15,7 @@ import com.overboard3d.game.GameSurfaceView
 import com.overboard3d.game.GameWorld
 import com.overboard3d.game.HudOverlayView
 import com.overboard3d.game.InputState
+import com.overboard3d.game.PlayerShipClass
 import com.overboard3d.updater.UpdateManager
 
 class MainActivity : AppCompatActivity() {
@@ -48,6 +49,10 @@ class MainActivity : AppCompatActivity() {
 
         val progressPrefs = getSharedPreferences("jojo_overboard_progress", MODE_PRIVATE)
         var highestUnlockedLevel = progressPrefs.getInt("highest_unlocked_level", 1).coerceIn(1, 4)
+        val savedShipOrd = progressPrefs.getInt("selected_ship_class", 0)
+            .coerceIn(0, PlayerShipClass.entries.lastIndex)
+        val initialShipClass = PlayerShipClass.entries[savedShipOrd]
+        gameWorld.selectShipClass(initialShipClass)
 
         hudView = HudOverlayView(
             context = this,
@@ -61,6 +66,12 @@ class MainActivity : AppCompatActivity() {
             onPreviewLevel = { levelIndex ->
                 synchronized(gameWorld) {
                     gameWorld.previewLevel(levelIndex.coerceAtMost(highestUnlockedLevel))
+                }
+            },
+            onSelectShip = { shipClass ->
+                progressPrefs.edit().putInt("selected_ship_class", shipClass.ordinal).apply()
+                synchronized(gameWorld) {
+                    gameWorld.selectShipClass(shipClass)
                 }
             },
             onReturnToTitle = {
@@ -112,6 +123,7 @@ class MainActivity : AppCompatActivity() {
         )
         hudView.updateAudioState(audioController.state)
         hudView.updateUnlockedLevel(highestUnlockedLevel)
+        hudView.updateSelectedShip(initialShipClass)
         gameWorld.onLevelUnlocked = { unlockedLevel ->
             if (unlockedLevel > highestUnlockedLevel) {
                 highestUnlockedLevel = unlockedLevel.coerceIn(1, 4)

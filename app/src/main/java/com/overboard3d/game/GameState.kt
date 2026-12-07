@@ -175,7 +175,62 @@ data class SinkingWreck(
     val rollDir: Float = 1f
 )
 
+enum class PlayerShipClass(
+    val labelPt: String,
+    val statsPt: String,
+    val baseHp: Float,
+    val speedFactor: Float,
+    val cannonFactor: Float,
+    val reloadFactor: Float,
+    val turnFactor: Float,
+    val meshScale: Float,
+    val bonusAmmo: Boolean = false
+) {
+    CARAVELA(
+        labelPt = "CARAVELA JOJO",
+        statsPt = "EQUILIBRADA • VEL ★★★ • DANO ★★★ • CASCO ★★★",
+        baseHp = 100f,
+        speedFactor = 1.00f,
+        cannonFactor = 1.00f,
+        reloadFactor = 1.00f,
+        turnFactor = 1.00f,
+        meshScale = 1.00f
+    ),
+    CORSAIR(
+        labelPt = "CORSÁRIO VELOZ",
+        statsPt = "ÁGIL • VEL ★★★★★ • RECARGA ★★★★ • CASCO ★★",
+        baseHp = 85f,
+        speedFactor = 1.24f,
+        cannonFactor = 0.92f,
+        reloadFactor = 0.82f,
+        turnFactor = 1.22f,
+        meshScale = 0.88f
+    ),
+    GALEAO(
+        labelPt = "GALEÃO REAL",
+        statsPt = "PESADO • CASCO ★★★★★ • DANO ★★★★★ • VEL ★★",
+        baseHp = 145f,
+        speedFactor = 0.86f,
+        cannonFactor = 1.32f,
+        reloadFactor = 1.12f,
+        turnFactor = 0.88f,
+        meshScale = 1.22f
+    ),
+    FANTASMA(
+        labelPt = "NAVIO FANTASMA",
+        statsPt = "ESPECTRAL • DANO ★★★★ • VEL ★★★★ • ARMAS+",
+        baseHp = 110f,
+        speedFactor = 1.10f,
+        cannonFactor = 1.15f,
+        reloadFactor = 0.92f,
+        turnFactor = 1.08f,
+        meshScale = 1.06f,
+        bonusAmmo = true
+    )
+}
+
 data class PlayerShip(
+    var shipClass: PlayerShipClass = PlayerShipClass.CARAVELA,
     var x: Float = 0f,
     var z: Float = 0f,
     var yaw: Float = 0f,
@@ -199,10 +254,10 @@ data class PlayerShip(
 ) {
     fun rank(skill: Skill): Int = skillRanks[skill.ordinal]
 
-    val cannonDamageMult: Float get() = 1f + 0.15f * rank(Skill.CANNONS)
-    val flameDamageMult: Float get() = 1f + 0.15f * rank(Skill.FIRE)
-    val reloadMult: Float get() = Math.pow(0.88, rank(Skill.RELOAD).toDouble()).toFloat()
-    val speedMult: Float get() = 1f + 0.08f * rank(Skill.SAILS)
+    val cannonDamageMult: Float get() = (1f + 0.15f * rank(Skill.CANNONS)) * shipClass.cannonFactor
+    val flameDamageMult: Float get() = (1f + 0.15f * rank(Skill.FIRE)) * shipClass.cannonFactor
+    val reloadMult: Float get() = Math.pow(0.88, rank(Skill.RELOAD).toDouble()).toFloat() * shipClass.reloadFactor
+    val speedMult: Float get() = (1f + 0.08f * rank(Skill.SAILS)) * shipClass.speedFactor
     val mineDamageMult: Float get() = 1f + 0.20f * rank(Skill.MINES)
     val mineRadiusMult: Float get() = 1f + 0.10f * rank(Skill.MINES)
     val lightningDamageMult: Float get() = 1f + 0.20f * rank(Skill.STORM)
@@ -381,6 +436,7 @@ data class HudSnapshot(
     val xp: Int = 0,
     val xpNext: Int = Progression.xpForNext(1),
     val playerLevel: Int = 1,
+    val shipClass: PlayerShipClass = PlayerShipClass.CARAVELA,
     val skillChoices: List<SkillChoiceInfo> = emptyList(),
     val playerX: Float = 0f,
     val playerZ: Float = 0f,

@@ -33,6 +33,7 @@ class HudOverlayView(
     private val versionLabel: String = "v2.0.0",
     private val onStartLevel: (Int) -> Unit,
     private val onPreviewLevel: (Int) -> Unit = {},
+    private val onSelectShip: (PlayerShipClass) -> Unit = {},
     private val onReturnToTitle: () -> Unit = {},
     private val onChooseSkill: (Int) -> Unit = {},
     private val onBattleAction: (TurnAction) -> Unit = {},
@@ -58,14 +59,18 @@ class HudOverlayView(
     @Volatile
     private var highestUnlockedLevel: Int = 1
 
+    @Volatile
+    private var selectedShipClass: PlayerShipClass = PlayerShipClass.CARAVELA
+
     fun updateUnlockedLevel(maxLevel: Int) {
         val clamped = maxLevel.coerceIn(1, LevelGenerator.TOTAL_LEVELS)
         highestUnlockedLevel = clamped
-        if (selectedStartLevel > clamped) {
-            selectedStartLevel = clamped
-        } else {
-            selectedStartLevel = clamped
-        }
+        selectedStartLevel = clamped
+        postInvalidateOnAnimation()
+    }
+
+    fun updateSelectedShip(shipClass: PlayerShipClass) {
+        selectedShipClass = shipClass
         postInvalidateOnAnimation()
     }
 
@@ -90,6 +95,9 @@ class HudOverlayView(
     private var titleAudioRect = RectF()
     private var titleControlsRect = RectF()
     private var titleQuickMuteRect = RectF()
+    private var titleShipPrevRect = RectF()
+    private var titleShipCenterRect = RectF()
+    private var titleShipNextRect = RectF()
     private val titleLevelCardRects = Array(4) { RectF() }
 
     // Turn-based Fortress Battle rects
@@ -258,6 +266,16 @@ class HudOverlayView(
         // Title Screen quick-mute button (top-right)
         val qSize = unit * 0.098f
         titleQuickMuteRect.set(wf - 20f - qSize, 18f, wf - 20f, 18f + qSize)
+
+        // Title Screen Ship Selector Strip (between title header and campaign levels)
+        val shipTop = hf * 0.365f
+        val shipBot = hf * 0.490f
+        val shipPanelW = wf * 0.56f
+        val shipLeft = (wf - shipPanelW) * 0.5f
+        val arrowW = wf * 0.075f
+        titleShipPrevRect.set(shipLeft, shipTop, shipLeft + arrowW, shipBot)
+        titleShipCenterRect.set(shipLeft + arrowW + 6f, shipTop, shipLeft + shipPanelW - arrowW - 6f, shipBot)
+        titleShipNextRect.set(shipLeft + shipPanelW - arrowW, shipTop, shipLeft + shipPanelW, shipBot)
 
         // Title Screen 4-Sea live preview cards (lower-mid strip)
         val stripMargin = wf * 0.05f
@@ -483,6 +501,22 @@ class HudOverlayView(
                     }
                     titleQuickMuteRect.contains(x, y) -> {
                         onToggleQuickMute()
+                        return true
+                    }
+                    titleShipPrevRect.contains(x, y) -> {
+                        val all = PlayerShipClass.entries
+                        val prevIdx = (selectedShipClass.ordinal - 1 + all.size) % all.size
+                        selectedShipClass = all[prevIdx]
+                        onSelectShip(selectedShipClass)
+                        invalidate()
+                        return true
+                    }
+                    titleShipNextRect.contains(x, y) || titleShipCenterRect.contains(x, y) -> {
+                        val all = PlayerShipClass.entries
+                        val nextIdx = (selectedShipClass.ordinal + 1) % all.size
+                        selectedShipClass = all[nextIdx]
+                        onSelectShip(selectedShipClass)
+                        invalidate()
                         return true
                     }
                     else -> {
@@ -831,6 +865,38 @@ class HudOverlayView(
 
         // Top-Right Quick Mute Toggle
         drawQuickMuteIcon(canvas, unit)
+
+        // Playable Pirate Ship Selector Strip
+        val shipIdx = selectedShipClass.ordinal + 1
+        val shipCount = PlayerShipClass.entries.size
+        btnFillPaint.color = Color.argb(210, 14, 34, 58)
+        canvas.drawRoundRect(titleShipPrevRect, 14f, 14f, btnFillPaint)
+        canvas.drawRoundRect(titleShipPrevRect, 14f, 14f, brightGoldBorderPaint)
+        canvas.drawRoundRect(titleShipCenterRect, 14f, 14f, btnFillPaint)
+        canvas.drawRoundRect(titleShipCenterRect, 14f, 14f, brightGoldBorderPaint)
+        canvas.drawRoundRect(titleShipNextRect, 14f, 14f, btnFillPaint)
+        canvas.drawRoundRect(titleShipNextRect, 14f, 14f, brightGoldBorderPaint)
+
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = unit * 0.042f
+        canvas.drawText("◀", titleShipPrevRect.centerX(), titleShipPrevRect.centerY() + unit * 0.015f, textPaint)
+        canvas.drawText("▶", titleShipNextRect.centerX(), titleShipNextRect.centerY() + unit * 0.015f, textPaint)
+
+        textPaint.textSize = unit * 0.032f
+        canvas.drawText(
+            "⛵ ${selectedShipClass.labelPt}  ($shipIdx/$shipCount)",
+            titleShipCenterRect.centerX(),
+            titleShipCenterRect.centerY() - unit * 0.006f,
+            textPaint
+        )
+        subTextPaint.textAlign = Paint.Align.CENTER
+        subTextPaint.textSize = unit * 0.021f
+        canvas.drawText(
+            selectedShipClass.statsPt,
+            titleShipCenterRect.centerX(),
+            titleShipCenterRect.centerY() + unit * 0.028f,
+            subTextPaint
+        )
 
         subTextPaint.textAlign = Paint.Align.CENTER
         subTextPaint.textSize = unit * 0.025f

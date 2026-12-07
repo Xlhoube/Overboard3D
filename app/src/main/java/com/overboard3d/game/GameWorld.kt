@@ -114,6 +114,17 @@ class GameWorld(private val sound: SoundEngine? = null) {
         loadLevel(target, resetScore = true, targetPhase = GamePhase.TITLE)
     }
 
+    fun selectShipClass(shipClass: PlayerShipClass) {
+        player.shipClass = shipClass
+        player.maxHp = shipClass.baseHp + player.rank(Skill.HULL) * 20f
+        player.hp = player.maxHp
+        if (phase == GamePhase.TITLE) {
+            player.flameAmmo = if (shipClass.bonusAmmo) 115 else 85
+            player.mineAmmo = if (shipClass.bonusAmmo) 14 else 10
+            player.lightningAmmo = if (shipClass.bonusAmmo) 8 else 5
+        }
+    }
+
     fun loadLevel(index: Int, resetScore: Boolean = false, targetPhase: GamePhase = GamePhase.PLAYING) {
         val spec = LevelGenerator.createLevel(index)
         levelIndex = spec.index
@@ -141,14 +152,14 @@ class GameWorld(private val sound: SoundEngine? = null) {
 
         if (resetScore) {
             score = 0
-            player.flameAmmo = 85
-            player.mineAmmo = 10
-            player.lightningAmmo = 5
+            player.flameAmmo = if (player.shipClass.bonusAmmo) 115 else 85
+            player.mineAmmo = if (player.shipClass.bonusAmmo) 14 else 10
+            player.lightningAmmo = if (player.shipClass.bonusAmmo) 8 else 5
             player.gold = 0
             player.xp = 0
             player.level = 1
             player.skillRanks.fill(0)
-            player.maxHp = 100f
+            player.maxHp = player.shipClass.baseHp
             pendingLevelUps = 0
             skillChoices.clear()
             crew.clear()
@@ -2185,6 +2196,7 @@ class GameWorld(private val sound: SoundEngine? = null) {
             xp = player.xp,
             xpNext = Progression.xpForNext(player.level),
             playerLevel = player.level,
+            shipClass = player.shipClass,
             skillChoices = skillChoices.map { SkillChoiceInfo(it.labelPt, it.descPt, player.rank(it), it.maxRank) },
             playerX = player.x,
             playerZ = player.z,

@@ -44,7 +44,7 @@ class GameRenderer(
 
     // Core & ship meshes
     private lateinit var waterMesh: Mesh
-    private lateinit var playerShipMesh: Mesh
+    private val playerShipMeshes = LinkedHashMap<PlayerShipClass, Mesh>()
     private lateinit var sloopMesh: Mesh
     private lateinit var galleonMesh: Mesh
     private lateinit var fireshipMesh: Mesh
@@ -198,12 +198,34 @@ class GameRenderer(
 
     private fun buildAndUploadMeshes() {
         waterMesh = MeshFactory.createWaterGrid(145f, 62).also { it.upload() }
-        playerShipMesh = MeshFactory.createPirateShip(
+        playerShipMeshes.clear()
+        playerShipMeshes[PlayerShipClass.CARAVELA] = MeshFactory.createPirateShip(
             hullColor = Vec3(0.56f, 0.30f, 0.14f),
             deckColor = Vec3(0.76f, 0.56f, 0.32f),
             sailColor = Vec3(0.95f, 0.92f, 0.84f),
             flagColor = Vec3(0.88f, 0.18f, 0.16f),
-            scale = 1.0f
+            scale = PlayerShipClass.CARAVELA.meshScale
+        ).also { it.upload() }
+        playerShipMeshes[PlayerShipClass.CORSAIR] = MeshFactory.createPirateShip(
+            hullColor = Vec3(0.14f, 0.32f, 0.38f),
+            deckColor = Vec3(0.52f, 0.44f, 0.34f),
+            sailColor = Vec3(0.92f, 0.96f, 0.98f),
+            flagColor = Vec3(0.96f, 0.76f, 0.16f),
+            scale = PlayerShipClass.CORSAIR.meshScale
+        ).also { it.upload() }
+        playerShipMeshes[PlayerShipClass.GALEAO] = MeshFactory.createPirateShip(
+            hullColor = Vec3(0.46f, 0.12f, 0.14f),
+            deckColor = Vec3(0.68f, 0.48f, 0.24f),
+            sailColor = Vec3(0.98f, 0.88f, 0.62f),
+            flagColor = Vec3(0.98f, 0.82f, 0.18f),
+            scale = PlayerShipClass.GALEAO.meshScale
+        ).also { it.upload() }
+        playerShipMeshes[PlayerShipClass.FANTASMA] = MeshFactory.createPirateShip(
+            hullColor = Vec3(0.12f, 0.26f, 0.34f),
+            deckColor = Vec3(0.18f, 0.44f, 0.48f),
+            sailColor = Vec3(0.48f, 0.92f, 0.86f),
+            flagColor = Vec3(0.24f, 1.00f, 0.72f),
+            scale = PlayerShipClass.FANTASMA.meshScale
         ).also { it.upload() }
 
         sloopMesh = MeshFactory.createPirateShip(
@@ -589,7 +611,9 @@ class GameRenderer(
             Matrix.translateM(modelMatrix, 0, world.player.x, bob, world.player.z)
             Matrix.rotateM(modelMatrix, 0, world.player.yaw * Math3D.RAD_TO_DEG, 0f, 1f, 0f)
             Matrix.rotateM(modelMatrix, 0, world.player.roll * Math3D.RAD_TO_DEG, 0f, 0f, 1f)
-            drawSolid(playerShipMesh, world.player.hitFlash)
+            val shipMesh = playerShipMeshes[world.player.shipClass] ?: playerShipMeshes.values.first()
+            val shipEmissive = if (world.player.shipClass == PlayerShipClass.FANTASMA) 0.22f else 0f
+            if (shadow) drawDepth(shipMesh) else drawSolid(shipMesh, world.player.hitFlash, emissive = shipEmissive)
         }
 
         // 9. Enemy Pirate Ships
