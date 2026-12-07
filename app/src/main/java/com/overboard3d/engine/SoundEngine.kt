@@ -4,9 +4,11 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 import kotlin.random.Random
 
 /**
@@ -22,7 +24,10 @@ class SoundEngine {
     @Volatile
     var masterVolume: Float = AudioState.DEFAULT_SFX_VOLUME
 
-    private val cannonPcm: ShortArray by lazy { synthCannon() }
+    private val cannonVariantIdx = AtomicInteger(0)
+    private val cannonPcms: Array<ShortArray> by lazy {
+        arrayOf(synthCannon(0), synthCannon(1), synthCannon(2))
+    }
     private val explosionPcm: ShortArray by lazy { synthExplosion() }
     private val flamePcm: ShortArray by lazy { synthFlame() }
     private val lightningPcm: ShortArray by lazy { synthLightning() }
@@ -32,7 +37,10 @@ class SoundEngine {
     private val swordSlashPcm: ShortArray by lazy { synthSwordSlash() }
     private val healPcm: ShortArray by lazy { synthHeal() }
 
-    fun playCannon() = playAsync(cannonPcm, 0.55f)
+    fun playCannon() {
+        val idx = (cannonVariantIdx.getAndIncrement() and Int.MAX_VALUE) % cannonPcms.size
+        playAsync(cannonPcms[idx], 0.72f)
+    }
     fun playExplosion() = playAsync(explosionPcm, 0.72f)
     fun playFlame() = playAsync(flamePcm, 0.30f)
     fun playLightning() = playAsync(lightningPcm, 0.55f)
@@ -82,16 +90,76 @@ class SoundEngine {
         executor.shutdownNow()
     }
 
-    private fun synthCannon(): ShortArray {
-        val len = (sampleRate * 0.24f).toInt()
+    private fun synthCannon(variant: Int = 0): ShortArray {
+        val duration = 0.54f
+        val len = (sampleRate * duration).toInt()
+        val dry = FloatArray(len)
         val out = ShortArray(len)
-        val rng = Random(101)
+        val rng = Random(101 + variant * 73)
+
+        val pitchScale = when (variant) {
+            1 -> 0.93
+            2 -> 1.07
+            else -> 1.00
+        }
+        val twoPiOverSr = (2.0 * PI) / sampleRate
+
+        var subPhase = 0.0
+        var barrelPhase = 0.0
+        var hullPhase = 0.0
+        var lp1 = 0f
+        var lp2 = 0f
+        var crackLp = 0f
+
         for (i in 0 until len) {
             val t = i.toFloat() / sampleRate
-            val env = exp(-t * 14f)
-            val boom = sin(2.0 * PI * (120.0 * exp(-t * 6.0)) * t).toFloat()
-            val noise = (rng.nextFloat() * 2f - 1f) * 0.65f
-            out[i] = ((boom * 0.75f + noise) * env * 22000f).toInt().coerceIn(-32767, 32767).toShort()
+            val white = rng.nextFloat() * 2f - 1f
+
+            // 1. Sharp gunpowder ignition crack (first ~20ms)
+            crackLp += (white - crackLp) * 0.55f
+            val crackEnv = exp(-t * 68f)
+            val crack = crackLp * crackEnv * 0.95f
+
+            // 2. Iron cannon barrel metallic ring (brief punchy resonance)
+            barrelPhase += (510.0 * pitchScale) * twoPiOverSr
+            val barrel = sin(barrelPhase).toFloat() * exp(-t * 52f) * 0.22f
+
+            // 3. Phase-integrated deep sub-bass thump (145 Hz -> 36 Hz)
+            val subFreq = (36.0 + 109.0 * exp(-t * 16.0)) * pitchScale
+            subPhase += subFreq * twoPiOverSr
+            val subEnv = exp(-t * 6.8f)
+            val sub = (sin(subPhase) * 0.85 + sin(subPhase * 2.0) * 0.15).toFloat() * subEnv * 1.15f
+
+            // 4. Oak ship-deck carriage recoil knock (~96 Hz)
+            hullPhase += (96.0 * pitchScale) * twoPiOverSr
+            val hull = sin(hullPhase).toFloat() * exp(-t * 22f) * 0.34f
+
+            // 5. Sweeping 2-pole low-pass filtered black-powder roar (bright -> warm rumble)
+            val cutoff = (0.34f * exp(-t * 4.5f) + 0.055f).coerceIn(0.04f, 0.45f)
+            lp1 += (white - lp1) * cutoff
+            lp2 += (lp1 - lp2) * cutoff
+            val roarEnv = exp(-t * 5.2f) * (1f - exp(-t * 180f))
+            val roar = lp2 * roarEnv * 1.65f
+
+            dry[i] = crack + barrel + sub + hull + roar
+        }
+
+        // Subtle open-sea acoustic reflection / rolling rumble tail (~105ms & ~215ms)
+        val echo1 = (sampleRate * 0.105f).toInt()
+        val echo2 = (sampleRate * 0.215f).toInt()
+        var echoLp = 0f
+        for (i in 0 until len) {
+            var sample = dry[i]
+            if (i >= echo1) {
+                echoLp += (dry[i - echo1] - echoLp) * 0.18f
+                sample += echoLp * 0.28f
+            }
+            if (i >= echo2) {
+                sample += dry[i - echo2] * 0.12f
+            }
+            // Soft analog-style saturation for cinematic punch without harsh digital clipping
+            val saturated = tanh(sample.toDouble() * 1.35).toFloat()
+            out[i] = (saturated * 28500f).toInt().coerceIn(-32767, 32767).toShort()
         }
         return out
     }
